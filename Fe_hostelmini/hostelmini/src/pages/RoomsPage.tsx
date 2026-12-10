@@ -23,10 +23,14 @@ import {
 import { roomsApi, branchesApi } from '../api';
 import type { Room, RoomType, RoomPrice, Branch, RoomStatus } from '../types';
 import { RoomModal, RoomTypeModal, QuickStatusModal } from '../components/modals';
+import { useAuth } from '../context/AuthContext';
 
 type ActiveTab = 'rack' | 'table' | 'pricing';
 
 export const RoomsPage: React.FC = () => {
+  const { user } = useAuth();
+  const isReceptionist = user?.employee?.role === 'receptionist' && !user.is_staff && !user.is_superuser;
+  const isBranchManager = user?.employee?.role === 'manager' && !user.is_staff && !user.is_superuser;
   // Data states
   const [rooms, setRooms] = useState<Room[]>([]);
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
@@ -68,7 +72,7 @@ export const RoomsPage: React.FC = () => {
       const [branchesRes, typesRes, roomsRes, pricesRes] = await Promise.all([
         branchesApi.getAll(),
         roomsApi.getRoomTypes(),
-        roomsApi.getRooms(),
+        roomsApi.getRooms({ no_page: 'true', page_size: 'all' } as any),
         roomsApi.getRoomPrices(),
       ]);
 
@@ -90,10 +94,6 @@ export const RoomsPage: React.FC = () => {
       setRooms(roomsData);
       setRoomPrices(pricesData);
 
-      // Default select first branch if present and not already selected
-      if (branchesData.length > 0 && selectedBranchId === 'all') {
-        setSelectedBranchId(String(branchesData[0].id));
-      }
     } catch (err: any) {
       setError('Không thể kết nối đến máy chủ lấy dữ liệu phòng. Vui lòng kiểm tra backend.');
     } finally {
@@ -314,7 +314,7 @@ export const RoomsPage: React.FC = () => {
             <span className="hidden sm:inline">Tải lại</span>
           </button>
 
-          <button
+          <button hidden={isReceptionist || isBranchManager}
             type="button"
             onClick={handleOpenAddTypeModal}
             className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 transition-all cursor-pointer shadow-xs"
@@ -323,7 +323,7 @@ export const RoomsPage: React.FC = () => {
             <span>Thêm loại phòng</span>
           </button>
 
-          <button
+          <button hidden={isReceptionist}
             type="button"
             onClick={handleOpenAddRoomModal}
             className="flex items-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-md hover:bg-stone-800 transition-all cursor-pointer"
@@ -677,7 +677,7 @@ export const RoomsPage: React.FC = () => {
                                 <div className="mt-4 pt-3 border-t border-stone-100 flex items-center justify-between gap-2">
                                   {/* Quick Status Action Button */}
                                   {room.status === 'cleaning' ? (
-                                    <button
+                                    <button hidden={isReceptionist}
                                       type="button"
                                       disabled={actionLoading}
                                       onClick={() => handleQuickStatusChange(room.id, 'available')}
@@ -689,7 +689,7 @@ export const RoomsPage: React.FC = () => {
                                     </button>
                                   ) : room.status === 'available' ? (
                                     <div className="flex items-center gap-1.5 flex-1">
-                                      <button
+                                      <button hidden={isReceptionist}
                                         type="button"
                                         onClick={() => {
                                           setStatusTargetRoom(room);
@@ -702,7 +702,7 @@ export const RoomsPage: React.FC = () => {
                                     </div>
                                   ) : (
                                     <div className="flex items-center gap-1.5 flex-1">
-                                      <button
+                                      <button hidden={isReceptionist}
                                         type="button"
                                         onClick={() => {
                                           setStatusTargetRoom(room);
@@ -717,7 +717,7 @@ export const RoomsPage: React.FC = () => {
 
                                   {/* Edit & Delete Mini Buttons */}
                                   <div className="flex items-center gap-1">
-                                    <button
+                                    <button hidden={isReceptionist}
                                       type="button"
                                       onClick={() => handleOpenEditRoomModal(room)}
                                       className="p-1.5 rounded-lg text-stone-400 hover:text-stone-800 hover:bg-stone-100 transition-colors"
@@ -725,7 +725,7 @@ export const RoomsPage: React.FC = () => {
                                     >
                                       <Edit2 className="h-3.5 w-3.5" />
                                     </button>
-                                    <button
+                                    <button hidden={isReceptionist}
                                       type="button"
                                       onClick={() => handleDeleteRoom(room)}
                                       className="p-1.5 rounded-lg text-stone-400 hover:text-rose-600 hover:bg-rose-50 transition-colors"
@@ -814,7 +814,7 @@ export const RoomsPage: React.FC = () => {
                             <td className="px-6 py-4 text-right whitespace-nowrap">
                               <div className="flex items-center justify-end gap-1.5">
                                 {r.status === 'cleaning' && (
-                                  <button
+                                  <button hidden={isReceptionist}
                                     type="button"
                                     onClick={() => handleQuickStatusChange(r.id, 'available')}
                                     className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 transition-colors"
@@ -823,7 +823,7 @@ export const RoomsPage: React.FC = () => {
                                     Đã dọn xong
                                   </button>
                                 )}
-                                <button
+                                <button hidden={isReceptionist}
                                   type="button"
                                   onClick={() => {
                                     setStatusTargetRoom(r);
@@ -833,7 +833,7 @@ export const RoomsPage: React.FC = () => {
                                 >
                                   Đổi trạng thái
                                 </button>
-                                <button
+                                <button hidden={isReceptionist}
                                   type="button"
                                   onClick={() => handleOpenEditRoomModal(r)}
                                   className="rounded-xl border border-stone-200 p-2 text-stone-600 hover:bg-stone-100 transition-colors"
@@ -841,7 +841,7 @@ export const RoomsPage: React.FC = () => {
                                 >
                                   <Edit2 className="h-3.5 w-3.5" />
                                 </button>
-                                <button
+                                <button hidden={isReceptionist}
                                   type="button"
                                   onClick={() => handleDeleteRoom(r)}
                                   className="rounded-xl border border-stone-200 p-2 text-stone-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors"
@@ -939,7 +939,7 @@ export const RoomsPage: React.FC = () => {
       )}
 
       {/* MODAL 1: THÊM / SỬA PHÒNG (TẤT CẢ TRONG 1 MODAL: THÔNG TIN, MÔ TẢ & BỘ ẢNH) */}
-      <RoomModal
+      {!isReceptionist && <RoomModal
         isOpen={isRoomModalOpen}
         onClose={() => setIsRoomModalOpen(false)}
         editingRoom={editingRoom}
@@ -950,10 +950,10 @@ export const RoomsPage: React.FC = () => {
           showNotification(isNew ? 'Đã tạo phòng mới thành công.' : 'Đã cập nhật phòng thành công.');
           fetchData();
         }}
-      />
+      />}
 
       {/* MODAL 2: THÊM / SỬA LOẠI PHÒNG */}
-      <RoomTypeModal
+      {!isReceptionist && !isBranchManager && <RoomTypeModal
         isOpen={isTypeModalOpen}
         onClose={() => setIsTypeModalOpen(false)}
         editingType={editingType}
@@ -961,15 +961,15 @@ export const RoomsPage: React.FC = () => {
           showNotification(isNew ? `Đã tạo hạng phòng ${type.name} mới.` : `Đã cập nhật hạng phòng ${type.name}.`);
           fetchData();
         }}
-      />
+      />}
 
       {/* MODAL 3: ĐỔI TRẠNG THÁI PHÒNG NHANH */}
-      <QuickStatusModal
+      {!isReceptionist && <QuickStatusModal
         isOpen={isStatusModalOpen}
         onClose={() => setIsStatusModalOpen(false)}
         room={statusTargetRoom}
         onSelectStatus={handleQuickStatusChange}
-      />
+      />}
     </div>
   );
 };

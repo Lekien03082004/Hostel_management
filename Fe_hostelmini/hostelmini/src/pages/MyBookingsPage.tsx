@@ -41,6 +41,7 @@ export const MyBookingsPage: React.FC = () => {
   const [isCheckoutModalOpen, setIsCheckoutModalOpen] = useState(false);
   const [isInvoiceModalOpen, setIsInvoiceModalOpen] = useState(false);
   const [requestNote, setRequestNote] = useState('');
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'cash' | 'bank_transfer' | 'vnpay'>('cash');
   const [actionLoading, setActionLoading] = useState(false);
 
   // Invoice state
@@ -136,6 +137,7 @@ export const MyBookingsPage: React.FC = () => {
   const handleOpenCheckoutModal = (booking: Booking) => {
     setSelectedBookingForAction(booking);
     setRequestNote(booking.checkout_note || '');
+    setCheckoutPaymentMethod(booking.checkout_payment_method || 'cash');
     setIsCheckoutModalOpen(true);
   };
 
@@ -145,7 +147,12 @@ export const MyBookingsPage: React.FC = () => {
       setActionLoading(true);
       const res = await bookingsApi.requestCheckOut(selectedBookingForAction.id, {
         note: requestNote.trim(),
+        payment_method: checkoutPaymentMethod,
       });
+      if (res.data?.payment_url) {
+        window.location.assign(res.data.payment_url);
+        return;
+      }
       const updatedBooking = res.data?.booking;
 
       // Update state
@@ -154,7 +161,9 @@ export const MyBookingsPage: React.FC = () => {
       );
 
       setIsCheckoutModalOpen(false);
-      showNotification('Đã gửi yêu cầu Check-out tới Lễ tân! Lễ tân sẽ kiểm tra phòng và hỗ trợ bạn.');
+      showNotification(res.data?.checkout_completed
+        ? 'Thanh toán hoàn tất, Check-out thành công!'
+        : 'Đã gửi yêu cầu Check-out tới Lễ tân! Lễ tân sẽ kiểm tra phòng và hỗ trợ bạn.');
     } catch (err: any) {
       alert(err.response?.data?.error || 'Không thể gửi yêu cầu Check-out. Vui lòng thử lại.');
     } finally {
@@ -645,9 +654,21 @@ export const MyBookingsPage: React.FC = () => {
           <div className="flex items-start gap-3 rounded-2xl bg-amber-50 p-4 text-xs text-amber-900 border border-amber-200">
             <Info className="h-5 w-5 text-amber-600 shrink-0 mt-0.5" />
             <p className="leading-relaxed">
-              Khi chuẩn bị rời khách sạn, hãy gửi yêu cầu Check-out để lễ tân kiểm tra minibar, xuất hóa đơn sẵn sàng và tiết kiệm thời gian chờ đợi cho bạn.
+              Chọn cách bạn sẽ thanh toán số dư hóa đơn còn lại. Lễ tân sẽ xác nhận khoản thanh toán khi làm thủ tục Check-out.
             </p>
           </div>
+
+          <fieldset className="space-y-2">
+            <legend className="block text-xs font-bold text-stone-800">Phương thức thanh toán</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {([{ value: 'cash', label: 'Tiền mặt' }, { value: 'bank_transfer', label: 'Chuyển khoản' }, { value: 'vnpay', label: 'Thanh toán trực tuyến (VNPay)' }] as const).map((option) => (
+                <label key={option.value} className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${checkoutPaymentMethod === option.value ? 'border-amber-600 bg-amber-50 text-amber-900' : 'border-stone-200 text-stone-700'}`}>
+                  <input type="radio" name="checkout-payment-method" value={option.value} checked={checkoutPaymentMethod === option.value} onChange={() => setCheckoutPaymentMethod(option.value)} />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
           <div>
             <label className="block text-xs font-bold text-stone-800 mb-1.5">

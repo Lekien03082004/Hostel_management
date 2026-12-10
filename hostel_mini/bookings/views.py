@@ -1,4 +1,6 @@
 from decimal import Decimal
+from uuid import uuid4
+from django.core import signing
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -7,6 +9,18 @@ from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from rooms.models import Room
+from billing.models import Invoice, Payment
+from staff.permissions import (
+    IsAdmin,
+    IsAdminOrReceptionist,
+    IsAdminOrReceptionistReadOnly,
+    IsAdminWritePublicReadOnly,
+    IsBookingCreator,
+    IsAdminOrBranchManager,
+    IsAdminOrBranchManagerOrReceptionist,
+    IsAdminOrBranchManagerWritePublicReadOnly,
+    get_branch_manager_branch_id,
+)
 from .models import BookingSource, Booking, BookingDetail, Service, BookingService
 from .serializers import (
     BookingSourceSerializer,
@@ -21,7 +35,7 @@ from .serializers import (
 class BookingSourceViewSet(viewsets.ModelViewSet):
     queryset = BookingSource.objects.all().order_by("name")
     serializer_class = BookingSourceSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminWritePublicReadOnly]
     filterset_fields = ["source_type", "is_active"]
     search_fields = ["name"]
 
@@ -29,12 +43,12 @@ class BookingSourceViewSet(viewsets.ModelViewSet):
 class ServiceViewSet(viewsets.ModelViewSet):
     queryset = Service.objects.select_related("branch").all().order_by("category", "name")
     serializer_class = ServiceSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrBranchManagerWritePublicReadOnly]
     filterset_fields = ["branch", "category", "is_active"]
     search_fields = ["name", "description"]
     ordering_fields = ["price", "name", "category", "created_at"]
 
-    @action(detail=False, methods=["post"], url_path="upload", permission_classes=[permissions.IsAuthenticatedOrReadOnly])
+    @action(detail=False, methods=["post"], url_path="upload", permission_classes=[IsAdminOrBranchManagerWritePublicReadOnly])
     def upload(self, request):
         file_obj = request.FILES.get("file") or request.FILES.get("image")
         if not file_obj:
@@ -52,6 +66,37 @@ class ServiceViewSet(viewsets.ModelViewSet):
         image_url = request.build_absolute_uri(settings.MEDIA_URL + saved_path.replace("\\", "/"))
         return Response({"image_url": image_url}, status=status.HTTP_201_CREATED)
 
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        if branch_id:
+            return queryset.filter(Q(branch_id=branch_id) | Q(branch__isnull=True))
+        return queryset
+
+    def _validate_manager_branch(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        target_branch = serializer.validated_data.get("branch", getattr(serializer.instance, "branch", None))
+        if branch_id and (not target_branch or target_branch.id != branch_id):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Chỉ được quản lý dịch vụ thuộc chi nhánh được phân công.")
+
+    def perform_create(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        if get_branch_manager_branch_id(self.request.user) and serializer.instance.branch_id is None:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Không thể chỉnh sửa dịch vụ dùng chung toàn hệ thống.")
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        if get_branch_manager_branch_id(self.request.user) and instance.branch_id is None:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("KhÃ´ng thá»ƒ xÃ³a dá»‹ch vá»¥ dÃ¹ng chung toÃ n há»‡ thá»‘ng.")
+        instance.delete()
+
 
 class BookingDetailViewSet(viewsets.ModelViewSet):
     queryset = (
@@ -61,8 +106,31 @@ class BookingDetailViewSet(viewsets.ModelViewSet):
         .order_by("-created_at")
     )
     serializer_class = BookingDetailSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrBranchManager]
     filterset_fields = ["booking", "room", "status", "rate_type"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        return queryset.filter(booking__branch_id=branch_id) if branch_id else queryset
+
+    def _validate_manager_branch(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        if not branch_id:
+            return
+        booking = serializer.validated_data.get("booking", getattr(serializer.instance, "booking", None))
+        room = serializer.validated_data.get("room", getattr(serializer.instance, "room", None))
+        if not booking or booking.branch_id != branch_id or not room or room.branch_id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Chỉ được quản lý chi tiết đặt phòng thuộc chi nhánh được phân công.")
+
+    def perform_create(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
 
 
 class BookingViewSet(viewsets.ModelViewSet):
@@ -75,10 +143,36 @@ class BookingViewSet(viewsets.ModelViewSet):
         .all()
         .order_by("-booked_at")
     )
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrReceptionistReadOnly]
     filterset_fields = ["branch", "status", "booking_source", "customer", "checkin_requested", "checkout_requested"]
     search_fields = ["booking_code", "customer__full_name", "customer__phone", "invoices__invoice_code"]
     ordering_fields = ["booked_at", "status", "created_at"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        return queryset.filter(branch_id=branch_id) if branch_id else queryset
+
+    def get_permissions(self):
+        if self.action in {"create"}:
+            return [IsBookingCreator()]
+        if self.action in {"update", "partial_update", "destroy", "cancel", "retry_deposit", "add_service"}:
+            if get_branch_manager_branch_id(self.request.user):
+                return [IsAdminOrBranchManager()]
+            return [IsAdmin()]
+        if self.action in {"check_in", "check_out"}:
+            return [IsAdminOrBranchManagerOrReceptionist()]
+        if self.action in {"list", "retrieve"}:
+            return [IsAdminOrReceptionistReadOnly()]
+        return super().get_permissions()
+
+    def perform_update(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        target_branch = serializer.validated_data.get("branch", serializer.instance.branch)
+        if branch_id and target_branch.id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Không thể chuyển đơn sang chi nhánh khác.")
+        serializer.save()
 
     def get_serializer_class(self):
         if self.action == "create":
@@ -180,11 +274,47 @@ class BookingViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
+        payment_method = request.data.get("payment_method", "cash")
+        if payment_method not in {"cash", "bank_transfer", "vnpay"}:
+            return Response({"error": "Phương thức thanh toán không hợp lệ."}, status=status.HTTP_400_BAD_REQUEST)
         note = request.data.get("note", "").strip() or request.data.get("checkout_note", "").strip()
+        metadata_prefix = "[checkout_payment_method="
+        if note.startswith(metadata_prefix) and "]" in note:
+            note = note.split("]", 1)[1].lstrip()
+        checkout_note = f"{metadata_prefix}{payment_method}] {note}"[:255]
+
+        invoice = booking.invoices.order_by("-issued_at").first()
+        remaining = max(invoice.total_amount - invoice.paid_amount, Decimal("0")) if invoice else Decimal("0")
+        if payment_method == "vnpay" and remaining > 0:
+            from billing.vnpay import vnpay_service
+
+            payment_url = vnpay_service.build_payment_url(
+                order_id=uuid4().hex[:24].upper(),
+                amount=int(remaining),
+                order_desc=f"CHECKOUT:{invoice.invoice_code}:{booking.booking_code}",
+                ip_address=request.META.get("REMOTE_ADDR", "127.0.0.1"),
+            )
+            return Response({
+                "payment_required": True,
+                "payment_url": payment_url,
+                "remaining_amount": remaining,
+                "booking_code": booking.booking_code,
+            })
+
+        if payment_method == "vnpay":
+            booking.checkout_requested = True
+            booking.checkout_request_time = timezone.now()
+            booking.checkout_note = checkout_note
+            booking.save(update_fields=["checkout_requested", "checkout_request_time", "checkout_note", "updated_at"])
+            return Response({
+                "message": "Payment is settled; receptionist approval is required to complete check-out.",
+                "checkout_pending_confirmation": True,
+                "booking": BookingSerializer(booking).data,
+            })
+
         booking.checkout_requested = True
         booking.checkout_request_time = timezone.now()
-        if note:
-            booking.checkout_note = note
+        booking.checkout_note = checkout_note
         booking.save(update_fields=["checkout_requested", "checkout_request_time", "checkout_note", "updated_at"])
 
         return Response({
@@ -198,6 +328,11 @@ class BookingViewSet(viewsets.ModelViewSet):
         if booking.status not in [Booking.Status.PENDING, Booking.Status.CONFIRMED]:
             return Response(
                 {"error": f"Không thể check-in đơn đặt phòng ở trạng thái '{booking.get_status_display()}'."},
+                status=status.HTTP_400_BAD_REQUEST,
+            )
+        if booking.status == Booking.Status.PENDING and not booking.invoices.filter(is_deposit_paid=True).exists():
+            return Response(
+                {"error": "Chưa nhận đủ tiền cọc 25%; chưa thể check-in đơn này."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
@@ -226,6 +361,13 @@ class BookingViewSet(viewsets.ModelViewSet):
                 {"error": f"Không thể check-out đơn đặt phòng chưa check-in (hiện tại: '{booking.get_status_display()}')."},
                 status=status.HTTP_400_BAD_REQUEST,
             )
+
+        invoice = booking.invoices.order_by("-issued_at").first()
+        if invoice and invoice.paid_amount < invoice.total_amount:
+            return Response({
+                "error": "Hóa đơn chưa được thanh toán đủ. Vui lòng ghi nhận khoản thanh toán trước khi hoàn tất check-out.",
+                "remaining_amount": invoice.total_amount - invoice.paid_amount,
+            }, status=status.HTTP_400_BAD_REQUEST)
 
         now = timezone.now()
         with transaction.atomic():
@@ -266,7 +408,107 @@ class BookingViewSet(viewsets.ModelViewSet):
             room_ids = booking.details.values_list("room_id", flat=True)
             Room.objects.filter(id__in=room_ids).update(status=Room.Status.AVAILABLE)
 
+            # Keep the invoice as an audit record, but mark unpaid invoices
+            # cancelled alongside the booking. Recorded payments remain intact.
+            from billing.models import Invoice
+            for invoice in booking.invoices.select_for_update().all():
+                has_recorded_payment = invoice.payments.exclude(
+                    payment_type="refund"
+                ).exists()
+                if not has_recorded_payment:
+                    invoice.status = Invoice.Status.CANCELLED
+                    invoice.save(update_fields=["status", "updated_at"])
+
         return Response({"message": "Hủy đơn đặt phòng thành công.", "status": booking.status})
+
+    @action(detail=False, methods=["post"], url_path="cancel-pending", permission_classes=[permissions.AllowAny])
+    def cancel_pending(self, request):
+        from billing.models import Invoice
+
+        try:
+            booking_id = signing.loads(
+                request.data.get("cancel_token", ""),
+                salt="pending-booking-cancel",
+                max_age=86400,
+            )
+        except signing.BadSignature:
+            return Response({"error": "Mã hủy đơn không hợp lệ hoặc đã hết hạn."}, status=status.HTTP_400_BAD_REQUEST)
+
+        booking = Booking.objects.filter(pk=booking_id).first()
+        if not booking:
+            return Response({"error": "Không tìm thấy yêu cầu đặt phòng."}, status=status.HTTP_404_NOT_FOUND)
+        invoice = booking.invoices.first()
+        if booking.status != Booking.Status.PENDING or (
+            invoice and (
+                invoice.is_deposit_paid
+                or invoice.payments.exclude(payment_type="refund").exists()
+            )
+        ):
+            return Response({"error": "Đơn đã thanh toán hoặc không còn chờ cọc."}, status=status.HTTP_400_BAD_REQUEST)
+
+        with transaction.atomic():
+            booking.status = Booking.Status.CANCELLED
+            booking.save(update_fields=["status", "updated_at"])
+            booking.details.update(status=BookingDetail.Status.CANCELLED)
+            if invoice and not invoice.payments.exclude(payment_type="refund").exists():
+                invoice.status = Invoice.Status.CANCELLED
+                invoice.save(update_fields=["status", "updated_at"])
+        return Response({"status": booking.status})
+
+    @action(detail=True, methods=["post"], url_path="retry-deposit")
+    def retry_deposit(self, request, pk=None):
+        """Restore a cancelled, unpaid online booking so staff can reconcile or retry its deposit."""
+        booking = self.get_object()
+        if booking.status != Booking.Status.CANCELLED:
+            return Response({"error": "Chỉ có thể khôi phục đơn đã hủy."}, status=status.HTTP_400_BAD_REQUEST)
+        if booking.details.filter(check_in_actual__isnull=False).exists():
+            return Response({"error": "Đơn đã từng check-in; không thể khôi phục như đơn chờ cọc."}, status=status.HTTP_400_BAD_REQUEST)
+
+        invoice = booking.invoices.order_by("-issued_at").first()
+        if not invoice:
+            return Response({"error": "Đơn không có hóa đơn để đối soát."}, status=status.HTTP_404_NOT_FOUND)
+
+        for detail in booking.details.all():
+            conflict = BookingDetail.objects.filter(
+                room=detail.room,
+                status__in=[BookingDetail.Status.BOOKED, BookingDetail.Status.CHECKED_IN],
+                booking__status__in=[Booking.Status.PENDING, Booking.Status.CONFIRMED, Booking.Status.CHECKED_IN],
+                check_in_planned__lt=detail.check_out_planned,
+                check_out_planned__gt=detail.check_in_planned,
+            ).exclude(booking=booking).exists()
+            if conflict:
+                return Response(
+                    {"error": "Phòng đã được đặt trong khoảng thời gian này; không thể khôi phục đơn."},
+                    status=status.HTTP_409_CONFLICT,
+                )
+
+        from django.db.models import Sum, Q
+        from billing.models import Invoice, Payment
+        paid_total = invoice.payments.aggregate(
+            paid=Sum("amount", filter=~Q(payment_type=Payment.PaymentType.REFUND)),
+            refunded=Sum("amount", filter=Q(payment_type=Payment.PaymentType.REFUND)),
+        )
+        net_paid = (paid_total["paid"] or Decimal("0")) - (paid_total["refunded"] or Decimal("0"))
+
+        with transaction.atomic():
+            invoice.paid_amount = net_paid
+            invoice.is_deposit_paid = net_paid >= invoice.deposit_required_amount
+            invoice.status = (
+                Invoice.Status.PAID if net_paid >= invoice.total_amount and invoice.total_amount > 0
+                else Invoice.Status.PARTIAL if net_paid > 0
+                else Invoice.Status.UNPAID
+            )
+            invoice.save(update_fields=["paid_amount", "is_deposit_paid", "status", "updated_at"])
+            booking.status = (
+                Booking.Status.CONFIRMED if invoice.is_deposit_paid else Booking.Status.PENDING
+            )
+            booking.save(update_fields=["status", "updated_at"])
+            booking.details.update(status=BookingDetail.Status.BOOKED)
+
+        return Response({
+            "status": booking.status,
+            "message": "Đã khôi phục đơn và đồng bộ hóa đơn; hãy đối soát giao dịch hoặc thu cọc nếu hóa đơn chưa đủ cọc.",
+        })
 
     @action(detail=True, methods=["post"], url_path="add_service", permission_classes=[permissions.AllowAny])
     def add_service(self, request, pk=None):

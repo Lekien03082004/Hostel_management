@@ -20,6 +20,9 @@ import {
 import { bookingsApi, branchesApi } from '../api';
 import type { Service, Branch, ServiceCategory } from '../types';
 import { ServiceModal } from '../components/modals';
+import { useAuth } from '../context/AuthContext';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { fetchAllPages } from '../utils/pagination';
 
 const CATEGORY_MAP: Record<
   ServiceCategory,
@@ -64,6 +67,9 @@ const CATEGORY_MAP: Record<
 };
 
 export const AdminServicesPage: React.FC = () => {
+  const { user } = useAuth();
+  const isReceptionist = user?.employee?.role === 'receptionist' && !user.is_staff && !user.is_superuser;
+  const isBranchManager = user?.employee?.role === 'manager' && !user.is_staff && !user.is_superuser;
   const [services, setServices] = useState<Service[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [loading, setLoading] = useState(true);
@@ -75,6 +81,8 @@ export const AdminServicesPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<string>('all');
   const [selectedBranchId, setSelectedBranchId] = useState<string>('all');
   const [selectedStatus, setSelectedStatus] = useState<'all' | 'active' | 'inactive'>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
 
   // Modal state
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -85,17 +93,10 @@ export const AdminServicesPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const [servicesRes, branchesRes] = await Promise.all([
-        bookingsApi.getServices(),
-        branchesApi.getAll(),
+      const [sData, bData] = await Promise.all([
+        fetchAllPages((page) => bookingsApi.getServices({ page })),
+        fetchAllPages((page) => branchesApi.getAll({ page })),
       ]);
-
-      const sData = Array.isArray(servicesRes.data)
-        ? servicesRes.data
-        : (servicesRes.data as any).results || [];
-      const bData = Array.isArray(branchesRes.data)
-        ? branchesRes.data
-        : (branchesRes.data as any).results || [];
 
       setServices(sData);
       setBranches(bData);
@@ -213,6 +214,9 @@ export const AdminServicesPage: React.FC = () => {
     });
   }, [services, selectedCategory, selectedBranchId, selectedStatus, searchTerm]);
 
+  useEffect(() => setCurrentPage(1), [selectedCategory, selectedBranchId, selectedStatus, searchTerm]);
+  const pageServices = filteredServices.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
   return (
     <div className="space-y-6">
       {/* Top Header & Action */}
@@ -226,14 +230,14 @@ export const AdminServicesPage: React.FC = () => {
           </p>
         </div>
 
-        <button
+        {!isReceptionist && (<button
           type="button"
           onClick={handleOpenAddModal}
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-md hover:bg-stone-800 transition-all cursor-pointer shrink-0"
         >
           <Plus className="h-4 w-4 text-amber-300" />
           <span>Thêm dịch vụ mới</span>
-        </button>
+        </button>)}
       </div>
 
       {/* Notifications */}
@@ -400,11 +404,11 @@ export const AdminServicesPage: React.FC = () => {
                   <th className="px-5 py-4">Đơn vị & Đơn giá</th>
                   <th className="px-5 py-4">Chi nhánh</th>
                   <th className="px-5 py-4">Trạng thái</th>
-                  <th className="px-5 py-4 text-right">Thao tác</th>
+                  <th className={isReceptionist ? "hidden" : "px-5 py-4 text-right"}>Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0ECE4] text-stone-700">
-                {filteredServices.map((service) => {
+                {pageServices.map((service) => {
                   const catInfo =
                     CATEGORY_MAP[service.category as ServiceCategory] || CATEGORY_MAP.other;
                   const Icon = catInfo.icon;
@@ -476,7 +480,7 @@ export const AdminServicesPage: React.FC = () => {
                       <td className="px-5 py-4 whitespace-nowrap">
                         <button
                           type="button"
-                          disabled={actionLoadingId === service.id}
+                          disabled={actionLoadingId === service.id || isReceptionist || (isBranchManager && !service.branch)}
                           onClick={() => handleToggleStatus(service)}
                           className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-bold border transition-colors cursor-pointer ${
                             service.is_active
@@ -495,9 +499,10 @@ export const AdminServicesPage: React.FC = () => {
                       </td>
 
                       {/* Actions */}
-                      <td className="px-5 py-4 text-right whitespace-nowrap">
+                      <td className={isReceptionist ? "hidden" : "px-5 py-4 text-right whitespace-nowrap"}>
                         <div className="flex items-center justify-end gap-1.5">
                           <button
+                            disabled={isBranchManager && !service.branch}
                             type="button"
                             onClick={() => handleOpenEditModal(service)}
                             className="p-2 rounded-xl border border-stone-200 text-stone-600 hover:bg-stone-100 hover:text-stone-900 transition-colors"
@@ -507,7 +512,7 @@ export const AdminServicesPage: React.FC = () => {
                           </button>
                           <button
                             type="button"
-                            disabled={actionLoadingId === service.id}
+                            disabled={actionLoadingId === service.id || (isBranchManager && !service.branch)}
                             onClick={() => handleDeleteService(service)}
                             className="p-2 rounded-xl border border-stone-200 text-stone-400 hover:bg-rose-50 hover:text-rose-600 hover:border-rose-200 transition-colors"
                             title="Xóa dịch vụ"
@@ -526,18 +531,21 @@ export const AdminServicesPage: React.FC = () => {
       </div>
 
       {/* SERVICE MODAL */}
-      <ServiceModal
+      <PaginationControls currentPage={currentPage} totalItems={filteredServices.length} pageSize={pageSize} onPageChange={setCurrentPage} />
+
+      {!isReceptionist && <ServiceModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         editingService={editingService}
         branches={branches}
+        defaultBranchId={isBranchManager ? branches[0]?.id : undefined}
         onSuccess={(_service, isNew) => {
           showNotification(
             isNew ? 'Đã thêm dịch vụ mới thành công.' : 'Đã cập nhật dịch vụ thành công.'
           );
           fetchData();
         }}
-      />
+      />}
     </div>
   );
 };

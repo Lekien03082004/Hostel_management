@@ -18,16 +18,20 @@ import {
   Bell,
   Banknote,
   RefreshCw,
+  Edit2,
+  Trash2,
 } from 'lucide-react';
 import { Modal } from '../common/Modal';
 import { PaymentModal } from './PaymentModal';
-import { billingApi } from '../../api';
+import { billingApi, bookingsApi } from '../../api';
 import type { Booking, Invoice } from '../../types';
 
 export interface BookingDetailModalProps {
   isOpen: boolean;
   onClose: () => void;
   booking: Booking | null;
+  isReceptionist?: boolean;
+  isBranchManager?: boolean;
   onCheckIn: (bookingId: number) => Promise<void>;
   onCheckOut: (bookingId: number) => Promise<void>;
   onCancel: (bookingId: number) => Promise<void>;
@@ -39,18 +43,25 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
   isOpen,
   onClose,
   booking,
+  isReceptionist = false,
+  isBranchManager = false,
   onCheckIn,
   onCheckOut,
   onCancel,
   onOpenAddService,
   onRefresh,
 }) => {
+  const isBillingReadOnly = isReceptionist || isBranchManager;
   const [invoice, setInvoice] = useState<Invoice | null>(null);
   const [loadingInvoice, setLoadingInvoice] = useState(false);
   const [actionLoading, setActionLoading] = useState(false);
   const [actionError, setActionError] = useState('');
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [recalculating, setRecalculating] = useState(false);
+  const [isInvoiceEditorOpen, setIsInvoiceEditorOpen] = useState(false);
+  const [invoiceDiscount, setInvoiceDiscount] = useState('0');
+  const [invoiceTax, setInvoiceTax] = useState('0');
+  const [savingInvoice, setSavingInvoice] = useState(false);
 
   useEffect(() => {
     if (isOpen && booking) {
@@ -90,6 +101,64 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
       // Non-blocking
     } finally {
       setRecalculating(false);
+    }
+  };
+
+  const openInvoiceEditor = () => {
+    if (!invoice) return;
+    setInvoiceDiscount(String(invoice.discount_amount ?? 0));
+    setInvoiceTax(String(invoice.tax_amount ?? 0));
+    setActionError('');
+    setIsInvoiceEditorOpen(true);
+  };
+
+  const handleSaveInvoice = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    if (!invoice) return;
+    try {
+      setSavingInvoice(true);
+      setActionError('');
+      const response = await billingApi.updateInvoice(invoice.id, {
+        discount_amount: Number(invoiceDiscount),
+        tax_amount: Number(invoiceTax),
+      });
+      setInvoice(response.data);
+      setIsInvoiceEditorOpen(false);
+      await onRefresh();
+    } catch (err: any) {
+      setActionError(err.response?.data?.detail || 'Không thể cập nhật hóa đơn.');
+    } finally {
+      setSavingInvoice(false);
+    }
+  };
+
+  const handleDeleteInvoice = async () => {
+    if (!invoice || !window.confirm(`Xóa hóa đơn ${invoice.invoice_code}? Chỉ hóa đơn chưa phát sinh thanh toán mới được xóa.`)) return;
+    try {
+      setActionLoading(true);
+      setActionError('');
+      await billingApi.deleteInvoice(invoice.id);
+      setInvoice(null);
+      await onRefresh();
+    } catch (err: any) {
+      setActionError(err.response?.data?.detail || 'Không thể xóa hóa đơn.');
+    } finally {
+      setActionLoading(false);
+    }
+  };
+
+  const handleRetryDeposit = async () => {
+    if (!booking) return;
+    try {
+      setActionLoading(true);
+      setActionError('');
+      await bookingsApi.retryDeposit(booking.id);
+      await onRefresh();
+      onClose();
+    } catch (err: any) {
+      setActionError(err.response?.data?.error || 'Không thể khôi phục đơn để đối soát tiền cọc.');
+    } finally {
+      setActionLoading(false);
     }
   };
 
@@ -239,6 +308,14 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                 <p className="mt-1 text-amber-900">
                   Ghi chú / phản hồi: <strong className="font-semibold text-amber-950">"{booking.checkout_note || 'Không có ghi chú thêm'}"</strong>
                 </p>
+                <p className="mt-1 text-amber-900">
+                  Khách chọn thanh toán: <strong className="font-semibold text-amber-950">{booking.checkout_payment_method === 'bank_transfer' ? 'Chuyển khoản' : booking.checkout_payment_method === 'vnpay' ? 'VNPay' : 'Tiền mặt'}</strong>
+                </p>
+                {booking.checkout_payment_method === 'vnpay' && (
+                  <p className="mt-2 inline-flex rounded-lg bg-emerald-100 px-2.5 py-1 font-bold text-emerald-900">
+                    VNPay đã thanh toán; cần lễ tân kiểm tra và xác nhận Check-out.
+                  </p>
+                )}
               </div>
             </div>
             <button
@@ -291,16 +368,16 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               </button>
             )}
 
-            {booking.status === 'checked_in' && (
+            {booking.status === 'checked_in' && !isReceptionist && (
               <>
-                <button
+                {!isReceptionist && <button
                   type="button"
                   onClick={() => onOpenAddService(booking)}
                   className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 transition-colors cursor-pointer"
                 >
                   <Plus className="h-3.5 w-3.5" />
                   <span>Gọi Dịch Vụ</span>
-                </button>
+                </button>}
                 <button
                   type="button"
                   disabled={actionLoading}
@@ -313,7 +390,7 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
               </>
             )}
 
-            {booking.status !== 'checked_out' && booking.status !== 'cancelled' && (
+            {!isReceptionist && booking.status !== 'checked_out' && booking.status !== 'cancelled' && (
               <button
                 type="button"
                 disabled={actionLoading}
@@ -391,9 +468,11 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     ? 'bg-emerald-100 text-emerald-800 border border-emerald-300'
                     : invoice.status === 'partial'
                     ? 'bg-blue-100 text-blue-800 border border-blue-300'
+                    : invoice.status === 'cancelled'
+                    ? 'bg-rose-100 text-rose-800 border border-rose-300'
                     : 'bg-amber-100 text-amber-800 border border-amber-300'
                 }`}>
-                  {invoice.status === 'paid' ? 'Đã thanh toán đủ' : invoice.status === 'partial' ? 'Thanh toán một phần' : 'Chưa thanh toán'}
+                  {invoice.status === 'paid' ? 'Đã thanh toán đủ' : invoice.status === 'partial' ? 'Thanh toán một phần' : invoice.status === 'cancelled' ? 'Đã hủy' : 'Chưa thanh toán'}
                 </span>
               )}
             </div>
@@ -433,10 +512,10 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
 
                 {/* Actions: Recalculate & Payment */}
                 <div className="pt-2.5 flex items-center justify-between gap-2 border-t border-stone-100">
-                  <button
+                  <button hidden={isBillingReadOnly}
                     type="button"
                     onClick={handleRecalculateInvoice}
-                    disabled={recalculating}
+                    disabled={recalculating || invoice.status === 'cancelled'}
                     title="Tính lại tổng tiền phòng và tiền các dịch vụ đã dùng"
                     className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border border-stone-200 text-[11px] font-medium text-stone-600 hover:text-stone-900 hover:bg-stone-50 transition-colors disabled:opacity-50 cursor-pointer"
                   >
@@ -444,8 +523,18 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     <span>{recalculating ? 'Đang tính...' : 'Cập nhật số tiền'}</span>
                   </button>
 
-                  {invoice.remaining_amount > 0 ? (
-                    <button
+                  {booking.status === 'cancelled' ? (
+                    <button hidden={isBillingReadOnly}
+                      type="button"
+                      onClick={handleRetryDeposit}
+                      disabled={actionLoading}
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-[11px] font-semibold text-white hover:bg-amber-700 transition-colors disabled:opacity-50"
+                    >
+                      <RefreshCw className={`h-3.5 w-3.5 ${actionLoading ? 'animate-spin' : ''}`} />
+                      Khôi phục / đối soát đơn
+                    </button>
+                  ) : invoice.status !== 'cancelled' && invoice.remaining_amount > 0 ? (
+                    <button hidden={isBillingReadOnly}
                       type="button"
                       onClick={() => setIsPaymentModalOpen(true)}
                       className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-600 text-[11px] font-semibold text-white hover:bg-amber-700 shadow-sm shadow-amber-600/20 transition-all cursor-pointer"
@@ -459,6 +548,18 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
                     </span>
                   )}
                 </div>
+                {!isBillingReadOnly && invoice.status === 'unpaid' && Number(invoice.paid_amount) === 0 && !(invoice.payments?.length) ? (
+                  <div className="flex justify-end gap-2 pt-1">
+                    <button type="button" onClick={openInvoiceEditor} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-200 px-2.5 py-1.5 text-[11px] font-semibold text-stone-700 hover:bg-stone-50">
+                      <Edit2 className="h-3 w-3" /> Sửa hóa đơn
+                    </button>
+                    <button type="button" onClick={handleDeleteInvoice} disabled={actionLoading} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-2.5 py-1.5 text-[11px] font-semibold text-rose-700 hover:bg-rose-50 disabled:opacity-50">
+                      <Trash2 className="h-3 w-3" /> Xóa hóa đơn
+                    </button>
+                  </div>
+                ) : (
+                  <p className="pt-1 text-right text-[10px] text-stone-400">Hóa đơn đã có thanh toán hoặc đã khóa nên không thể sửa/xóa.</p>
+                )}
               </div>
             ) : (
               <div className="py-6 text-center text-xs text-stone-400">
@@ -590,6 +691,26 @@ export const BookingDetailModal: React.FC<BookingDetailModalProps> = ({
         }}
       />
     )}
+
+    <Modal isOpen={isInvoiceEditorOpen} onClose={() => setIsInvoiceEditorOpen(false)} title="Sửa hóa đơn">
+      <form onSubmit={handleSaveInvoice} className="space-y-4">
+        <p className="text-xs text-stone-500">Chỉ điều chỉnh giảm giá và thuế. Tổng tiền sẽ được hệ thống tính lại từ tiền phòng, dịch vụ, giảm giá và thuế.</p>
+        <label className="block space-y-1.5 text-xs font-semibold text-stone-700">
+          Tiền giảm giá
+          <input type="number" min="0" step="1" required value={invoiceDiscount} onChange={(event) => setInvoiceDiscount(event.target.value)} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-normal outline-none focus:border-amber-700" />
+        </label>
+        <label className="block space-y-1.5 text-xs font-semibold text-stone-700">
+          Tiền thuế
+          <input type="number" min="0" step="1" required value={invoiceTax} onChange={(event) => setInvoiceTax(event.target.value)} className="w-full rounded-xl border border-stone-300 px-3 py-2 text-sm font-normal outline-none focus:border-amber-700" />
+        </label>
+        <div className="flex justify-end gap-2 border-t border-stone-100 pt-4">
+          <button type="button" onClick={() => setIsInvoiceEditorOpen(false)} className="rounded-xl border border-stone-300 px-4 py-2 text-xs font-semibold text-stone-700">Hủy</button>
+          <button type="submit" disabled={savingInvoice} className="inline-flex items-center gap-2 rounded-xl bg-stone-950 px-4 py-2 text-xs font-semibold text-white disabled:opacity-50">
+            {savingInvoice && <Loader2 className="h-3.5 w-3.5 animate-spin" />} Lưu hóa đơn
+          </button>
+        </div>
+      </form>
+    </Modal>
   </>
   );
 };

@@ -41,7 +41,7 @@ export const LoginPage = () => {
     try {
       setIsSubmitting(true);
       const loggedUser = await login(username.trim(), password);
-      if (loggedUser?.is_staff || loggedUser?.is_superuser) {
+      if (loggedUser?.is_staff || loggedUser?.is_superuser || ['receptionist', 'manager'].includes(loggedUser?.employee?.role || '')) {
         navigate('/admin/bookings');
       } else {
         navigate('/profile');

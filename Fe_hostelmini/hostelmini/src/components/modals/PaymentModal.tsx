@@ -29,25 +29,37 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
   onSuccess,
 }) => {
   const [amount, setAmount] = useState<string>('');
-  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet'>('cash');
+  const [paymentMethod, setPaymentMethod] = useState<'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet' | 'vnpay'>('cash');
   const [paymentType, setPaymentType] = useState<'full' | 'partial' | 'deposit'>('full');
   const [referenceNo, setReferenceNo] = useState('');
   const [note, setNote] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  // MỚI: nếu booking đang pending thì mặc định thu tiền cọc còn thiếu
   useEffect(() => {
     if (isOpen && invoice) {
       setError('');
       setReferenceNo('');
-      setNote('Khách thanh toán hóa đơn phòng và dịch vụ khi check-out');
       setPaymentMethod('cash');
 
       const remaining = Number(invoice.remaining_amount || 0);
-      setAmount(remaining > 0 ? String(remaining) : String(invoice.total_amount));
-      setPaymentType(remaining <= Number(invoice.total_amount) ? 'full' : 'partial');
+      const depositDue = Math.max(
+        Number(invoice.deposit_required_amount || 0) - Number(invoice.paid_amount || 0),
+        0
+      );
+
+      if ((booking?.status === 'pending' || booking?.status === 'cancelled') && depositDue > 0) {
+        setAmount(String(depositDue));
+        setPaymentType('deposit');
+        setNote('Khách đặt cọc 25% tiền phòng');
+      } else {
+        setAmount(String(remaining > 0 ? remaining : Number(invoice.total_amount)));
+        setPaymentType('full');
+        setNote('Khách thanh toán hóa đơn phòng và dịch vụ khi check-out');
+      }
     }
-  }, [isOpen, invoice]);
+  }, [isOpen, invoice, booking]);
 
   const formatCurrency = (val: string | number | undefined | null) => {
     if (!val) return '0 đ';
@@ -142,6 +154,14 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               </span>
             </div>
 
+            {/* MỚI: hiển thị tiền cọc yêu cầu khi booking còn pending */}
+            {booking?.status === 'pending' && Number(invoice.deposit_required_amount) > 0 && (
+              <div className="flex justify-between text-amber-800 pt-0.5">
+                <span>Tiền cọc yêu cầu (25%):</span>
+                <span className="font-mono font-bold">{formatCurrency(invoice.deposit_required_amount)}</span>
+              </div>
+            )}
+
             <div className="flex justify-between text-emerald-700 pt-0.5">
               <span>Đã thanh toán trước đó:</span>
               <span className="font-mono font-bold">{formatCurrency(invoice.paid_amount)}</span>
@@ -164,8 +184,8 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="relative">
             <input
               type="number"
-              min="1000"
-              step="1000"
+              min="1"
+              step="1"
               required
               value={amount}
               onChange={(e) => setAmount(e.target.value)}
@@ -192,6 +212,7 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
               { id: 'bank_transfer', label: 'Chuyển khoản', icon: Building2 },
               { id: 'credit_card', label: 'Quẹt thẻ', icon: CreditCard },
               { id: 'e_wallet', label: 'Ví điện tử', icon: Wallet },
+              { id: 'vnpay', label: 'VNPay', icon: CreditCard },
             ].map((m) => {
               const Icon = m.icon;
               const isSelected = paymentMethod === m.id;

@@ -15,12 +15,20 @@ import {
 import { customersApi } from '../api';
 import type { Customer } from '../types';
 import { CustomerModal } from '../components/modals';
+import { useAuth } from '../context/AuthContext';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { fetchAllPages } from '../utils/pagination';
 
 export const CustomersPage: React.FC = () => {
+  const { user } = useAuth();
+  const isReceptionist = user?.employee?.role === 'receptionist' && !user.is_staff && !user.is_superuser;
+  const isBranchManager = user?.employee?.role === 'manager' && !user.is_staff && !user.is_superuser;
   const [customers, setCustomers] = useState<Customer[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
 
   // Modal states
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -30,8 +38,7 @@ export const CustomersPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const res = await customersApi.getAll(query ? { search: query } : undefined);
-      const data = Array.isArray(res.data) ? res.data : (res.data as any).results || [];
+      const data = await fetchAllPages((page) => customersApi.getAll({ ...(query ? { search: query } : {}), page }));
       setCustomers(data);
     } catch (err: any) {
       setError('Không thể tải danh sách khách hàng. Vui lòng thử lại.');
@@ -47,6 +54,9 @@ export const CustomersPage: React.FC = () => {
 
     return () => clearTimeout(delayDebounceFn);
   }, [searchTerm]);
+
+  useEffect(() => setCurrentPage(1), [searchTerm]);
+  const pageCustomers = customers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   const handleOpenAddModal = () => {
     setEditingCustomer(null);
@@ -84,14 +94,14 @@ export const CustomersPage: React.FC = () => {
           </p>
         </div>
 
-        <button
+        {!isReceptionist && !isBranchManager && <button
           type="button"
           onClick={handleOpenAddModal}
           className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold uppercase tracking-wider text-white shadow-md hover:bg-stone-800 transition-all cursor-pointer"
         >
           <Plus className="h-4 w-4 text-amber-300" />
           <span>Thêm khách hàng</span>
-        </button>
+        </button>}
       </div>
 
       {/* Search Bar */}
@@ -151,11 +161,11 @@ export const CustomersPage: React.FC = () => {
                   <th className="px-6 py-4">Số điện thoại</th>
                   <th className="px-6 py-4">Giấy tờ tùy thân</th>
                   <th className="px-6 py-4">Email & Quốc tịch</th>
-                  <th className="px-6 py-4 text-right">Thao tác</th>
+                  <th className={isReceptionist ? "hidden" : "px-6 py-4 text-right"}>Thao tác</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0ECE4] text-stone-700">
-                {customers.map((c) => (
+                {pageCustomers.map((c) => (
                   <tr key={c.id} className="hover:bg-[#FCFAF7] transition-colors">
                     {/* Customer Info */}
                     <td className="px-6 py-4">
@@ -220,7 +230,7 @@ export const CustomersPage: React.FC = () => {
                     </td>
 
                     {/* Actions */}
-                    <td className="px-6 py-4 text-right whitespace-nowrap">
+                    <td className={isReceptionist ? "hidden" : "px-6 py-4 text-right whitespace-nowrap"}>
                       <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
@@ -249,12 +259,14 @@ export const CustomersPage: React.FC = () => {
       )}
 
       {/* Modal Thêm / Sửa Khách hàng */}
-      <CustomerModal
+      <PaginationControls currentPage={currentPage} totalItems={customers.length} pageSize={pageSize} onPageChange={setCurrentPage} />
+
+      {!isReceptionist && (!isBranchManager || !!editingCustomer) && <CustomerModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
         editingCustomer={editingCustomer}
         onSuccess={() => fetchCustomers(searchTerm)}
-      />
+      />}
     </div>
   );
 };

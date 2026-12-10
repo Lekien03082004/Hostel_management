@@ -260,6 +260,7 @@ export interface Booking {
   checkout_requested?: boolean;
   checkout_request_time?: string | null;
   checkout_note?: string | null;
+  checkout_payment_method?: 'cash' | 'bank_transfer' | 'vnpay' | '';
   details: BookingDetail[];
   created_at?: string;
   updated_at?: string;
@@ -271,7 +272,7 @@ export interface Payment {
   id: number;
   invoice: number;
   invoice_code?: string;
-  payment_method: 'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet' | 'other';
+  payment_method: 'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet' | 'vnpay' | 'other';
   payment_type: 'deposit' | 'partial' | 'full' | 'refund';
   amount: string | number;
   received_by_employee?: number | null;
@@ -281,7 +282,6 @@ export interface Payment {
   paid_at?: string;
   created_at?: string;
 }
-
 export interface Invoice {
   id: number;
   invoice_code: string;
@@ -295,6 +295,8 @@ export interface Invoice {
   tax_amount: string | number;
   total_amount: string | number;
   paid_amount: string | number;
+  deposit_required_amount?: string | number; // MỚI
+  is_deposit_paid?: boolean;
   remaining_amount: number;
   status: InvoiceStatus;
   payments?: Payment[];

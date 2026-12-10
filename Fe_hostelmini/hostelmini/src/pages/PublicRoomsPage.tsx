@@ -68,6 +68,7 @@ export const PublicRoomsPage: React.FC = () => {
   // Booking Modal State
   const [isBookingModalOpen, setIsBookingModalOpen] = useState(false);
   const [selectedRoomType, setSelectedRoomType] = useState<RoomType | null>(null);
+  const [selectedPhysicalRoom, setSelectedPhysicalRoom] = useState<Room | null>(null);
 
   // Room Detail Modal State (1 Big Cover + 5 Detail Gallery Images)
   const [selectedDetailRoomType, setSelectedDetailRoomType] = useState<RoomType | null>(null);
@@ -332,6 +333,7 @@ export const PublicRoomsPage: React.FC = () => {
       }
     }
 
+    setSelectedPhysicalRoom(null);
     setSelectedRoomType(type);
     setIsBookingModalOpen(true);
   };
@@ -339,6 +341,7 @@ export const PublicRoomsPage: React.FC = () => {
   // Open booking modal for a specific individual room
   const handleOpenBookingForRoom = (room: Room) => {
     const type = roomTypes.find((t) => t.id === room.room_type) || null;
+    setSelectedPhysicalRoom(room);
     setSelectedRoomType(type);
     setSelectedBranchId(String(room.branch));
     setIsBookingModalOpen(true);
@@ -699,8 +702,12 @@ export const PublicRoomsPage: React.FC = () => {
       {/* PUBLIC ONLINE BOOKING MODAL */}
       <PublicBookingModal
         isOpen={isBookingModalOpen}
-        onClose={() => setIsBookingModalOpen(false)}
+        onClose={() => {
+          setIsBookingModalOpen(false);
+          setSelectedPhysicalRoom(null);
+        }}
         selectedRoomType={selectedRoomType}
+        selectedRoom={selectedPhysicalRoom}
         branches={branches}
         roomPrices={roomPrices}
         allRooms={allRooms}

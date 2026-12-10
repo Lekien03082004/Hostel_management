@@ -9,11 +9,25 @@ export interface InvoiceQueryParams {
 
 export interface PaymentPayload {
   invoice: number;
-  payment_method: 'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet' | 'other' | string;
+  payment_method: 'cash' | 'bank_transfer' | 'credit_card' | 'e_wallet' | 'vnpay' | 'other' | string;
   payment_type: 'deposit' | 'partial' | 'full' | 'refund' | string;
   amount: number;
   reference_no?: string;
   note?: string;
+}
+
+export interface VNPayReturnResponse {
+  success: boolean;
+  is_deposit?: boolean;
+  checkout_completed?: boolean;
+  checkout_pending_confirmation?: boolean;
+  message?: string;
+  booking_code?: string;
+  invoice_code?: string;
+  amount?: number | string;
+  transaction_no?: string;
+  bank_code?: string;
+  pay_date?: string;
 }
 
 export interface BranchRevenueReport {
@@ -83,6 +97,12 @@ export const billingApi = {
   getInvoiceById: (id: number | string) =>
     apiClient.get<Invoice>(`/billing/invoices/${id}/`),
 
+  updateInvoice: (id: number | string, data: { discount_amount: number; tax_amount: number }) =>
+    apiClient.patch<Invoice>(`/billing/invoices/${id}/`, data),
+
+  deleteInvoice: (id: number | string) =>
+    apiClient.delete(`/billing/invoices/${id}/`),
+
   recalculateInvoice: (id: number | string) =>
     apiClient.post<Invoice>(`/billing/invoices/${id}/recalculate/`),
 
@@ -96,6 +116,15 @@ export const billingApi = {
 
   createPayment: (data: PaymentPayload) =>
     apiClient.post<Payment>('/billing/payments/', data),
+
+  createVNPayDeposit: (booking_code: string) =>
+    apiClient.post<{ payment_url: string; amount: number | string; booking_code: string }>(
+      '/billing/vnpay/deposit/',
+      { booking_code }
+    ),
+
+  verifyVNPayReturn: (params: Record<string, string>) =>
+    apiClient.post<VNPayReturnResponse>('/billing/vnpay/return/', params),
 };
 
 export default billingApi;

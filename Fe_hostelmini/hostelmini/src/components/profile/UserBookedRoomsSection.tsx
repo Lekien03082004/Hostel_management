@@ -42,6 +42,7 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
   const [checkoutModalBooking, setCheckoutModalBooking] = useState<Booking | null>(null);
   const [checkoutTime, setCheckoutTime] = useState('');
   const [checkoutNote, setCheckoutNote] = useState('');
+  const [checkoutPaymentMethod, setCheckoutPaymentMethod] = useState<'cash' | 'bank_transfer' | 'vnpay'>('cash');
   const [submittingCheckout, setSubmittingCheckout] = useState(false);
 
   const [invoiceModalBooking, setInvoiceModalBooking] = useState<Booking | null>(null);
@@ -133,6 +134,7 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
     const timeStr = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     setCheckoutTime(timeStr);
     setCheckoutNote(booking.checkout_note || 'Khách đã chuẩn bị xong hành lý và muốn làm thủ tục trả phòng.');
+    setCheckoutPaymentMethod(booking.checkout_payment_method || 'cash');
   };
 
   const handleSubmitCheckoutRequest = async (e: React.FormEvent) => {
@@ -147,9 +149,17 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
 
       const res = await bookingsApi.requestCheckOut(checkoutModalBooking.id, {
         checkout_note: combinedNote,
+        payment_method: checkoutPaymentMethod,
       });
 
-      showToast('Đã gửi yêu cầu Check-out tới Lễ tân! Lễ tân sẽ kiểm tra phòng và hỗ trợ bạn.');
+      if (res.data?.payment_url) {
+        window.location.assign(res.data.payment_url);
+        return;
+      }
+
+      showToast(res.data?.checkout_completed
+        ? 'Thanh toán hoàn tất, Check-out thành công!'
+        : 'Đã gửi yêu cầu Check-out tới Lễ tân! Lễ tân sẽ kiểm tra phòng và hỗ trợ bạn.');
       setCheckoutModalBooking(null);
 
       if (res.data?.booking) {
@@ -722,9 +732,21 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
               <span>Lễ tân sẽ nhận thông báo kiểm tra phòng</span>
             </p>
             <p className="text-amber-800 font-light">
-              Lễ tân sẽ tổng hợp hóa đơn tiền phòng và các dịch vụ sử dụng để bạn thanh toán nhanh chóng tại sảnh.
+              Chọn cách thanh toán số dư hóa đơn. Lễ tân sẽ xác nhận khoản thanh toán khi làm thủ tục Check-out.
             </p>
           </div>
+
+          <fieldset className="space-y-2">
+            <legend className="block text-xs font-semibold text-stone-800">Phương thức thanh toán</legend>
+            <div className="grid grid-cols-2 gap-2">
+              {([{ value: 'cash', label: 'Tiền mặt' }, { value: 'bank_transfer', label: 'Chuyển khoản' }, { value: 'vnpay', label: 'Thanh toán trực tuyến (VNPay)' }] as const).map((option) => (
+                <label key={option.value} className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${checkoutPaymentMethod === option.value ? 'border-amber-600 bg-amber-50 text-amber-900' : 'border-stone-200 text-stone-700'}`}>
+                  <input type="radio" name="profile-checkout-payment-method" value={option.value} checked={checkoutPaymentMethod === option.value} onChange={() => setCheckoutPaymentMethod(option.value)} />
+                  {option.label}
+                </label>
+              ))}
+            </div>
+          </fieldset>
 
           <div>
             <label className="block text-xs font-semibold text-stone-800 mb-1">
@@ -828,9 +850,9 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
                   </p>
                 </div>
                 <span className={`px-2.5 py-1 rounded-full font-bold text-[10px] ${
-                  invoice.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'
+                  invoice.status === 'paid' ? 'bg-emerald-100 text-emerald-800' : invoice.status === 'cancelled' ? 'bg-rose-100 text-rose-800' : 'bg-amber-100 text-amber-800'
                 }`}>
-                  {invoice.status === 'paid' ? 'ĐÃ THANH TOÁN' : 'CHƯA THANH TOÁN'}
+                  {invoice.status === 'paid' ? 'ĐÃ THANH TOÁN' : invoice.status === 'cancelled' ? 'ĐÃ HỦY' : 'CHƯA THANH TOÁN'}
                 </span>
               </div>
 

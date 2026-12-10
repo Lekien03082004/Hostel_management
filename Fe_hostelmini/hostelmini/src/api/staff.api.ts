@@ -26,7 +26,7 @@ export const staffApi = {
   /**
    * Lấy danh sách tài khoản hệ thống (admin, manager, lễ tân, nhân viên, user)
    */
-  getUsers: (params?: { search?: string; role?: string; is_active?: boolean }) =>
+  getUsers: (params?: { search?: string; role?: string; is_active?: boolean; page?: number }) =>
     apiClient.get<SystemUser[]>('/staff/users/', { params }),
 
   /**

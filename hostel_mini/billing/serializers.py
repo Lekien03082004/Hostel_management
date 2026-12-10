@@ -52,6 +52,8 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "tax_amount",
             "total_amount",
             "paid_amount",
+            "deposit_required_amount",  # MỚI
+            "is_deposit_paid",
             "remaining_amount",
             "status",
             "payments",
@@ -64,6 +66,9 @@ class InvoiceSerializer(serializers.ModelSerializer):
             "invoice_code",
             "booking",
             "paid_amount",
+            "deposit_required_amount",  # MỚI
+            "is_deposit_paid",
+            "status",
             "issued_at",
             "created_at",
             "updated_at",
@@ -72,3 +77,13 @@ class InvoiceSerializer(serializers.ModelSerializer):
     def get_remaining_amount(self, obj):
         remaining = obj.total_amount - obj.paid_amount
         return max(0, remaining)
+
+    def validate_discount_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Tiền giảm giá không thể âm.")
+        return value
+
+    def validate_tax_amount(self, value):
+        if value < 0:
+            raise serializers.ValidationError("Tiền thuế không thể âm.")
+        return value

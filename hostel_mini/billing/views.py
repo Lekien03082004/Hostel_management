@@ -2,12 +2,15 @@ from decimal import Decimal
 from django.db import transaction
 from django.db.models import Sum, F
 from rest_framework import viewsets, permissions, status
+from rest_framework.exceptions import ValidationError
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from .models import Invoice, Payment
 from .serializers import InvoiceSerializer, PaymentSerializer
+from .services import sync_invoice_after_payment
 from bookings.models import BookingDetail, BookingService
+from staff.permissions import IsAdmin, IsAdminOrReceptionistReadOnly, get_branch_manager_branch_id
 
 
 class InvoiceViewSet(viewsets.ModelViewSet):
@@ -18,10 +21,49 @@ class InvoiceViewSet(viewsets.ModelViewSet):
         .order_by("-issued_at")
     )
     serializer_class = InvoiceSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrReceptionistReadOnly]
     filterset_fields = ["status", "booking"]
     search_fields = ["invoice_code", "booking__booking_code", "booking__customer__full_name"]
     ordering_fields = ["issued_at", "total_amount", "paid_amount"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        return queryset.filter(booking__branch_id=branch_id) if branch_id else queryset
+
+    def get_permissions(self):
+        if self.action in {"create", "update", "partial_update", "destroy", "recalculate", "analytics"}:
+            return [IsAdmin()]
+        return super().get_permissions()
+
+    def update(self, request, *args, **kwargs):
+        editable_fields = {"discount_amount", "tax_amount"}
+        unsupported = set(request.data.keys()) - editable_fields
+        if unsupported:
+            raise ValidationError({"detail": "Chỉ được điều chỉnh tiền giảm giá và thuế trên hóa đơn."})
+        return super().update(request, *args, **kwargs)
+
+    def perform_update(self, serializer):
+        with transaction.atomic():
+            invoice = Invoice.objects.select_for_update().get(pk=serializer.instance.pk)
+            if invoice.status != Invoice.Status.UNPAID or invoice.paid_amount > 0 or invoice.payments.exists():
+                raise ValidationError({"detail": "Chỉ được sửa hóa đơn chưa có giao dịch thanh toán."})
+
+            discount = serializer.validated_data.get("discount_amount", invoice.discount_amount)
+            tax = serializer.validated_data.get("tax_amount", invoice.tax_amount)
+            total = invoice.subtotal_rooms + invoice.subtotal_services - discount + tax
+            if total < 0:
+                raise ValidationError({"discount_amount": "Tiền giảm giá không thể lớn hơn tổng tiền phòng và dịch vụ."})
+
+            serializer.instance = invoice
+            serializer.save(total_amount=total)
+
+    def perform_destroy(self, instance):
+        with transaction.atomic():
+            invoice = Invoice.objects.select_for_update().get(pk=instance.pk)
+            if invoice.paid_amount > 0 or invoice.payments.exists():
+                raise ValidationError({"detail": "Không thể xóa hóa đơn đã có giao dịch; hãy giữ lại để đối soát."})
+            invoice.delete()
 
     @action(detail=True, methods=["post"], url_path="recalculate")
     def recalculate(self, request, pk=None):
@@ -64,7 +106,9 @@ class InvoiceViewSet(viewsets.ModelViewSet):
             )
             invoice.paid_amount = paid_sum
 
-            if invoice.paid_amount >= invoice.total_amount and invoice.total_amount > 0:
+            if booking.status == "cancelled" or invoice.status == Invoice.Status.CANCELLED:
+                invoice.status = Invoice.Status.CANCELLED
+            elif invoice.paid_amount >= invoice.total_amount and invoice.total_amount > 0:
                 invoice.status = Invoice.Status.PAID
             elif invoice.paid_amount > 0:
                 invoice.status = Invoice.Status.PARTIAL
@@ -75,7 +119,7 @@ class InvoiceViewSet(viewsets.ModelViewSet):
 
         return Response(InvoiceSerializer(invoice).data)
 
-    @action(detail=False, methods=["get"], url_path="analytics", permission_classes=[permissions.IsAuthenticatedOrReadOnly])
+    @action(detail=False, methods=["get"], url_path="analytics", permission_classes=[IsAdmin])
     def analytics(self, request):
         """Báo cáo doanh thu tổng quan và chi tiết từng chi nhánh."""
         import calendar
@@ -279,10 +323,20 @@ class PaymentViewSet(viewsets.ModelViewSet):
         .order_by("-paid_at")
     )
     serializer_class = PaymentSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrReceptionistReadOnly]
     filterset_fields = ["invoice", "payment_method", "payment_type"]
     search_fields = ["invoice__invoice_code", "reference_no"]
     ordering_fields = ["paid_at", "amount"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        return queryset.filter(invoice__booking__branch_id=branch_id) if branch_id else queryset
+
+    def get_permissions(self):
+        if self.action in {"create", "update", "partial_update", "destroy"}:
+            return [IsAdmin()]
+        return [IsAdminOrReceptionistReadOnly()]
 
     def perform_create(self, serializer):
         employee = None
@@ -291,18 +345,7 @@ class PaymentViewSet(viewsets.ModelViewSet):
             employee = user.employee_profile
 
         with transaction.atomic():
-            payment = serializer.save(received_by_employee=employee)
-            invoice = payment.invoice
-
-            # Cập nhật số tiền đã trả và trạng thái hóa đơn
-            total_paid = invoice.payments.aggregate(total=Sum("amount")).get("total") or Decimal("0")
-            invoice.paid_amount = total_paid
-
-            if invoice.paid_amount >= invoice.total_amount and invoice.total_amount > 0:
-                invoice.status = Invoice.Status.PAID
-            elif invoice.paid_amount > 0:
-                invoice.status = Invoice.Status.PARTIAL
-            else:
-                invoice.status = Invoice.Status.UNPAID
-
-            invoice.save(update_fields=["paid_amount", "status", "updated_at"])
+            invoice_id = serializer.validated_data["invoice"].pk
+            invoice = Invoice.objects.select_for_update().select_related("booking").get(pk=invoice_id)
+            serializer.save(received_by_employee=employee, invoice=invoice)
+            sync_invoice_after_payment(invoice)

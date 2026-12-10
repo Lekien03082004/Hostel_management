@@ -4,6 +4,7 @@ import type { Branch } from '../types';
 export interface BranchQueryParams {
   is_active?: boolean;
   search?: string;
+  page?: number;
 }
 
 export type BranchPayload = Partial<Omit<Branch, 'id' | 'created_at' | 'updated_at'>>;

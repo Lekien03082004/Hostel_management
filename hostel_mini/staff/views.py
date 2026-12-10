@@ -6,6 +6,7 @@ from rest_framework.response import Response
 from rest_framework_simplejwt.tokens import RefreshToken
 
 from .models import Role, Employee, EmployeeBranch, Shift, EmployeeShiftSchedule
+from .permissions import IsAdmin
 from .serializers import (
     RoleSerializer,
     EmployeeSerializer,
@@ -23,14 +24,14 @@ User = get_user_model()
 class RoleViewSet(viewsets.ModelViewSet):
     queryset = Role.objects.all().order_by("name")
     serializer_class = RoleSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdmin]
     search_fields = ["code", "name"]
 
 
 class EmployeeViewSet(viewsets.ModelViewSet):
     queryset = Employee.objects.select_related("role", "home_branch", "user").all().order_by("employee_code")
     serializer_class = EmployeeSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdmin]
     filterset_fields = ["role", "home_branch", "is_active"]
     search_fields = ["employee_code", "full_name", "phone", "email", "user__username"]
     ordering_fields = ["employee_code", "full_name", "hire_date", "created_at"]
@@ -39,14 +40,14 @@ class EmployeeViewSet(viewsets.ModelViewSet):
 class EmployeeBranchViewSet(viewsets.ModelViewSet):
     queryset = EmployeeBranch.objects.select_related("employee", "branch").all().order_by("-assigned_from")
     serializer_class = EmployeeBranchSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdmin]
     filterset_fields = ["employee", "branch"]
 
 
 class ShiftViewSet(viewsets.ModelViewSet):
     queryset = Shift.objects.all().order_by("start_time")
     serializer_class = ShiftSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdmin]
 
 
 class EmployeeShiftScheduleViewSet(viewsets.ModelViewSet):
@@ -56,7 +57,7 @@ class EmployeeShiftScheduleViewSet(viewsets.ModelViewSet):
         .order_by("-work_date", "shift__start_time")
     )
     serializer_class = EmployeeShiftScheduleSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdmin]
     filterset_fields = ["employee", "branch", "shift", "status", "work_date"]
     search_fields = ["employee__full_name", "employee__employee_code"]
     ordering_fields = ["work_date", "status"]
@@ -74,7 +75,10 @@ class RegisterView(APIView):
     permission_classes = [permissions.AllowAny]
 
     def post(self, request):
-        serializer = RegisterSerializer(data=request.data)
+        registration_data = request.data.copy()
+        registration_data["role"] = "user"
+        registration_data.pop("branch", None)
+        serializer = RegisterSerializer(data=registration_data)
         if serializer.is_valid():
             user = serializer.save()
             refresh = RefreshToken.for_user(user)
@@ -96,7 +100,7 @@ class RegisterView(APIView):
 class UserViewSet(viewsets.ModelViewSet):
     queryset = User.objects.all().order_by("-date_joined")
     serializer_class = UserAdminSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [IsAdmin]
 
     def get_queryset(self):
         qs = User.objects.all().prefetch_related("employee_profile__role", "employee_profile__home_branch").order_by("-date_joined")

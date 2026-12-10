@@ -11,7 +11,8 @@ import {
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Modal } from '../common/Modal';
-import { roomsApi, bookingsApi } from '../../api';
+import { roomsApi, bookingsApi, billingApi } from '../../api';
+import { clearPendingVNPay, savePendingVNPay } from '../../utils/pendingVnpay';
 import { useAuth } from '../../context/AuthContext';
 import type { RoomType, Branch, RoomPrice, Room } from '../../types';
 
@@ -19,6 +20,7 @@ export interface PublicBookingModalProps {
   isOpen: boolean;
   onClose: () => void;
   selectedRoomType: RoomType | null;
+  selectedRoom?: Room | null;
   branches: Branch[];
   roomPrices: RoomPrice[];
   allRooms?: Room[];
@@ -53,6 +55,7 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
   isOpen,
   onClose,
   selectedRoomType,
+  selectedRoom = null,
   branches,
   roomPrices,
   allRooms,
@@ -133,7 +136,11 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
       }
 
       // Smart branch selection: pick initialBranchId or the first branch with rooms for this type
-      let chosenBranchId = initialBranchId && initialBranchId !== 'all' ? initialBranchId : '';
+      let chosenBranchId = selectedRoom
+        ? String(selectedRoom.branch)
+        : initialBranchId && initialBranchId !== 'all'
+        ? initialBranchId
+        : '';
       if (!chosenBranchId && selectedRoomType && internalRooms.length > 0) {
         const supportingBranch = branches.find((b) =>
           internalRooms.some(
@@ -163,15 +170,18 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
         note: '',
       });
     }
-  }, [isOpen, selectedRoomType, branches, internalRooms, initialBranchId, initialCheckIn, initialCheckOut, user]);
+  }, [isOpen, selectedRoomType, selectedRoom, branches, internalRooms, initialBranchId, initialCheckIn, initialCheckOut, user]);
 
   // Check if currently selected branch actually has rooms of this room type
   const branchHasRoomType = useMemo(() => {
+    if (selectedRoom) {
+      return selectedRoom.is_active && String(selectedRoom.branch) === form.branchId;
+    }
     if (!selectedRoomType || !form.branchId || internalRooms.length === 0) return true;
     return internalRooms.some(
       (r) => String(r.branch) === form.branchId && r.room_type === selectedRoomType.id && r.is_active
     );
-  }, [internalRooms, selectedRoomType, form.branchId]);
+  }, [internalRooms, selectedRoom, selectedRoomType, form.branchId]);
 
   // Handler when user edits number of nights directly (via +/- buttons, quick pills, or input)
   const handleNightsChange = (newNights: number) => {
@@ -255,8 +265,9 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
       const checkInISO = `${form.checkIn}T${form.checkInTime || '14:00'}:00+07:00`;
       const checkOutISO = `${form.checkOut}T${form.checkOutTime || '12:00'}:00+07:00`;
 
-      // Find available room
-      let targetRoomId: number | null = null;
+      // Only use a room returned by the availability endpoint. Picking from the
+      // full room catalog here can submit an already-booked room for these dates.
+      let availRooms: Room[] = [];
       try {
         const availRes = await roomsApi.getAvailableRooms({
           branch: branchId,
@@ -264,35 +275,28 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
           check_out: checkOutISO,
           room_type: selectedRoomType?.id,
         });
-        const availRooms = Array.isArray(availRes.data)
+        availRooms = Array.isArray(availRes.data)
           ? availRes.data
           : (availRes.data as any)?.results || [];
-        if (availRooms.length > 0) {
-          targetRoomId = availRooms[0].id;
-        }
-      } catch (err) {
-        // Fallback
-      }
-
-      if (!targetRoomId) {
-        const allRoomsRes = await roomsApi.getRooms({
-          branch: branchId,
-          room_type: selectedRoomType?.id,
-        });
-        const allRoomsInBranch = Array.isArray(allRoomsRes.data) ? allRoomsRes.data : (allRoomsRes.data as any).results || [];
-        if (allRoomsInBranch.length === 0) {
-          setError('Hạng phòng này vẫn chưa có ở cơ sở đó. Quý khách vui lòng chọn cơ sở khác.');
-          setSubmitting(false);
-          return;
-        }
-        targetRoomId = allRoomsInBranch[0].id;
-      }
-
-      if (!targetRoomId) {
-        setError('Rất tiếc! Hiện không còn phòng trống cho hạng phòng này tại cơ sở đã chọn. Vui lòng chọn ngày khác hoặc chi nhánh khác.');
-        setSubmitting(false);
+      } catch {
+        setError('Không thể kiểm tra phòng trống lúc này. Vui lòng thử lại sau.');
         return;
       }
+
+      if (availRooms.length === 0) {
+        setError('Hạng phòng này đã hết chỗ trong thời gian đã chọn. Nếu bạn vừa thanh toán cọc, hãy kiểm tra mục Đơn đặt phòng trước khi đặt lại.');
+        return;
+      }
+      const targetRoom = selectedRoom
+        ? availRooms.find((room) => room.id === selectedRoom.id)
+        : availRooms[0];
+      if (!targetRoom) {
+        setError(selectedRoom
+          ? `Phòng ${selectedRoom.room_number} đã được đặt hoặc không còn trống trong thời gian này. Vui lòng chọn phòng khác.`
+          : 'Hạng phòng này đã hết chỗ trong thời gian đã chọn. Nếu bạn vừa thanh toán cọc, hãy kiểm tra mục Đơn đặt phòng trước khi đặt lại.');
+        return;
+      }
+      const targetRoomId = targetRoom.id;
 
       // Booking source
       const sourcesRes = await bookingsApi.getBookingSources();
@@ -300,6 +304,7 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
       const webSource = sources.find((s: any) => s.name?.includes('Website')) || sources[0] || { id: 1 };
 
       const payload = {
+        online_payment: true,
         branch: branchId,
         booking_source: webSource.id,
         customer_data: {
@@ -322,10 +327,30 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
       };
 
       const res = await bookingsApi.createBooking(payload);
-      setBookingSuccess(res.data);
+      try {
+        const invoicesRes = await billingApi.getInvoices({ booking: res.data.id });
+        const invoice = Array.isArray(invoicesRes.data) ? invoicesRes.data[0] : (invoicesRes.data as any)?.results?.[0];
+        if (!invoice?.id) throw new Error('Không tìm thấy hóa đơn đặt cọc.');
+        savePendingVNPay({
+          bookingId: res.data.id,
+          bookingCode: res.data.booking_code,
+          invoiceId: invoice.id,
+          cancelToken: res.data.cancel_token,
+        });
+        const payment = await billingApi.createVNPayDeposit(res.data.booking_code);
+        window.location.assign(payment.data.payment_url);
+      } catch (paymentError) {
+        await bookingsApi.cancelPending(res.data.cancel_token).catch(() => undefined);
+        clearPendingVNPay();
+        throw paymentError;
+      }
     } catch (err: any) {
-      if (err.response?.data?.detail) {
-        setError(err.response.data.detail);
+      const responseData = err.response?.data;
+      if (responseData?.detail || responseData?.error || responseData?.message) {
+        setError(responseData.detail || responseData.error || responseData.message);
+      } else if (responseData && typeof responseData === 'object') {
+        const firstError = Object.values(responseData).flat()[0];
+        setError(typeof firstError === 'string' ? firstError : 'Thông tin đặt phòng chưa hợp lệ.');
       } else {
         setError('Có lỗi xảy ra khi tạo đơn đặt phòng. Vui lòng thử lại hoặc gọi hotline 1900 6886.');
       }
@@ -338,7 +363,9 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
     <Modal
       isOpen={isOpen}
       onClose={onClose}
-      title={bookingSuccess ? 'Xác Nhận Đặt Phòng Thành Công' : `Đặt Phòng: ${selectedRoomType?.name || 'AH Hotel'}`}
+      title={bookingSuccess ? 'Xác Nhận Đặt Phòng Thành Công' : selectedRoom
+        ? `Đặt Phòng ${selectedRoom.room_number}`
+        : `Đặt Phòng: ${selectedRoomType?.name || 'AH Hotel'}`}
     >
       {bookingSuccess ? (
         <div className="space-y-6 text-center py-4">
@@ -429,6 +456,7 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
               required
               value={form.branchId}
               onChange={(e) => setForm({ ...form, branchId: e.target.value })}
+              disabled={Boolean(selectedRoom)}
               className={`w-full rounded-xl border px-3.5 py-2 text-sm bg-white focus:outline-hidden ${
                 !branchHasRoomType
                   ? 'border-amber-400 bg-amber-50/30 text-amber-950 focus:border-amber-600'
@@ -651,6 +679,12 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
 
           {selectedRoomType && (
             <div className="rounded-2xl bg-[#FAF8F5] p-4 border border-stone-200/80 space-y-1.5 text-xs">
+              {selectedRoom && (
+                <div className="flex justify-between text-stone-500">
+                  <span>Phòng đã chọn:</span>
+                  <strong className="text-stone-900">{selectedRoom.room_number}</strong>
+                </div>
+              )}
               <div className="flex justify-between text-stone-500">
                 <span>Hạng phòng:</span>
                 <strong className="text-stone-900">{selectedRoomType.name}</strong>
@@ -669,6 +703,10 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
                   {totalPrice.toLocaleString('vi-VN')} đ
                 </strong>
               </div>
+              <div className="flex justify-between text-amber-900 pt-1">
+                <span className="font-semibold">Cọc bắt buộc (25%):</span>
+                <strong>{Math.round(totalPrice * 0.25).toLocaleString('vi-VN')} đ</strong>
+              </div>
             </div>
           )}
 
@@ -686,7 +724,7 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
               className="flex items-center gap-2 rounded-xl bg-stone-950 px-6 py-2.5 text-xs font-bold uppercase tracking-wider text-amber-300 hover:bg-amber-400 hover:text-stone-950 shadow-md transition-all disabled:opacity-50 disabled:cursor-not-allowed cursor-pointer"
             >
               {submitting && <Loader2 className="h-4 w-4 animate-spin text-amber-300" />}
-              <span>{!branchHasRoomType ? 'Chưa Có Phòng Tại Cơ Sở Này' : 'Xác Nhận Giữ Phòng'}</span>
+              <span>{!branchHasRoomType ? 'Chưa Có Phòng Tại Cơ Sở Này' : 'Thanh Toán Cọc 25%'}</span>
             </button>
           </div>
         </form>

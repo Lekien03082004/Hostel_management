@@ -13,6 +13,7 @@ import {
   Globe,
   CalendarCheck,
   Utensils,
+  TrendingUp,
 } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext';
 
@@ -27,7 +28,7 @@ export const AppLayout = () => {
   };
 
   const navItems = [
-    // { to: '/admin/revenue', label: 'Báo cáo Doanh thu', icon: TrendingUp },
+    { to: '/admin/revenue', label: 'B\u00e1o c\u00e1o Doanh thu', icon: TrendingUp },
     { to: '/admin/bookings', label: 'Quản lý Đặt phòng', icon: CalendarCheck },
     { to: '/admin/rooms', label: 'Sơ đồ & Quản lý Phòng', icon: BedDouble },
     { to: '/admin/services', label: 'Quản lý Dịch vụ', icon: Utensils },
@@ -36,6 +37,11 @@ export const AppLayout = () => {
     { to: '/admin/users', label: 'Quản lý Tài khoản & User', icon: ShieldCheck },
     { to: '/admin/profile', label: 'Hồ sơ & Tài khoản Admin', icon: UserCheck },
   ];
+  const role = user?.is_superuser || user?.is_staff ? 'admin' : user?.employee?.role || 'user';
+  const isAdmin = role === 'admin';
+  const profilePath = isAdmin ? '/admin/profile' : '/profile';
+  const receptionistPaths = new Set(['/admin/bookings', '/admin/rooms', '/admin/services', '/admin/customers']);
+  const visibleNavItems = role === 'admin' ? navItems : navItems.filter((item) => (role === 'receptionist' || role === 'manager') && receptionistPaths.has(item.to));
 
   return (
     <div className="flex min-h-screen bg-[#F7F5F0] font-sans text-stone-900">
@@ -75,7 +81,7 @@ export const AppLayout = () => {
           <div className="px-3 pb-3 text-[10px] font-bold uppercase tracking-widest text-stone-500">
             Quản trị Vận hành
           </div>
-          {navItems.map((item) => {
+          {visibleNavItems.map((item) => {
             const Icon = item.icon;
             return (
               <NavLink
@@ -100,7 +106,7 @@ export const AppLayout = () => {
         {/* User Card & Logout */}
         <div className="border-t border-[#262320] p-4 bg-[#181615] space-y-2">
           <Link
-            to="/admin/profile"
+            to={profilePath}
             className="flex items-center gap-3 rounded-2xl bg-[#201E1B] hover:bg-[#282522] p-3 border border-[#2E2B26] hover:border-amber-400/40 transition-all cursor-pointer group"
             title="Bấm để xem Trang cá nhân Admin"
           >

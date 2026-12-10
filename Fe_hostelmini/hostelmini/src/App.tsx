@@ -1,4 +1,5 @@
-import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { BrowserRouter, Routes, Route, Navigate, useLocation } from 'react-router-dom';
+import { useEffect } from 'react';
 import { AuthProvider } from './context/AuthContext';
 import { ProtectedRoute } from './components/common/ProtectedRoute';
 import { AppLayout, PublicLayout } from './components/layout';
@@ -17,11 +18,22 @@ import { UserProfilePage } from './pages/UserProfilePage';
 import { PublicServicesPage } from './pages/PublicServicesPage';
 import { AdminServicesPage } from './pages/AdminServicesPage';
 import { AdminRevenuePage } from './pages/AdminRevenuePage';
+import { VNPayReturnPage } from './pages/VNPayReturnPage';
+import { cleanupPendingVNPay } from './utils/pendingVnpay';
+
+function PendingBookingCleanup() {
+  const location = useLocation();
+  useEffect(() => {
+    void cleanupPendingVNPay();
+  }, [location.pathname]);
+  return null;
+}
 
 export function App() {
   return (
     <AuthProvider>
       <BrowserRouter>
+        <PendingBookingCleanup />
         <Routes>
           {/* Public Routes with Shared Layout (Auto-inherits PublicHeader & PublicFooter) */}
           <Route element={<PublicLayout />}>
@@ -32,6 +44,8 @@ export function App() {
             <Route path="/profile" element={<UserProfilePage />} />
             <Route path="/my-bookings" element={<UserProfilePage />} />
           </Route>
+
+          <Route path="/payment/vnpay-return" element={<VNPayReturnPage />} />
 
           {/* Standalone Authentication Routes */}
           <Route path="/login" element={<LoginPage />} />
@@ -46,15 +60,15 @@ export function App() {
             }
           >
             {/* Admin Management Endpoints */}
-            <Route path="/admin" element={<Navigate to="/admin/revenue" replace />} />
-            <Route path="/admin/revenue" element={<AdminRevenuePage />} />
-            <Route path="/admin/bookings" element={<BookingsPage />} />
-            <Route path="/admin/rooms" element={<RoomsPage />} />
-            <Route path="/admin/services" element={<AdminServicesPage />} />
-            <Route path="/admin/branches" element={<BranchesPage />} />
-            <Route path="/admin/customers" element={<CustomersPage />} />
-            <Route path="/admin/users" element={<UsersPage />} />
-            <Route path="/admin/profile" element={<AdminProfilePage />} />
+            <Route path="/admin" element={<Navigate to="/admin/bookings" replace />} />
+            <Route path="/admin/revenue" element={<ProtectedRoute allowedRoles={['admin']}><AdminRevenuePage /></ProtectedRoute>} />
+            <Route path="/admin/bookings" element={<ProtectedRoute allowedRoles={['admin', 'receptionist', 'manager']}><BookingsPage /></ProtectedRoute>} />
+            <Route path="/admin/rooms" element={<ProtectedRoute allowedRoles={['admin', 'receptionist', 'manager']}><RoomsPage /></ProtectedRoute>} />
+            <Route path="/admin/services" element={<ProtectedRoute allowedRoles={['admin', 'receptionist', 'manager']}><AdminServicesPage /></ProtectedRoute>} />
+            <Route path="/admin/branches" element={<ProtectedRoute allowedRoles={['admin']}><BranchesPage /></ProtectedRoute>} />
+            <Route path="/admin/customers" element={<ProtectedRoute allowedRoles={['admin', 'receptionist', 'manager']}><CustomersPage /></ProtectedRoute>} />
+            <Route path="/admin/users" element={<ProtectedRoute allowedRoles={['admin']}><UsersPage /></ProtectedRoute>} />
+            <Route path="/admin/profile" element={<ProtectedRoute allowedRoles={['admin']}><AdminProfilePage /></ProtectedRoute>} />
 
             {/* Backward-compatibility Redirects */}
             <Route path="/revenue" element={<Navigate to="/admin/revenue" replace />} />

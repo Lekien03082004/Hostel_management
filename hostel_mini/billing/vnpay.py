@@ -1,8 +1,9 @@
 import hashlib
 import hmac
 import urllib.parse
-from datetime import datetime
+from datetime import timedelta
 from django.conf import settings
+from django.utils import timezone
 
 
 class VNPayService:
@@ -38,8 +39,9 @@ class VNPayService:
         :param language: Ngôn ngữ hiển thị ("vn" hoặc "en")
         :return: Đường link URL đầy đủ để redirect khách sang VNPAY
         """
-        now = datetime.now()
+        now = timezone.localtime()
         create_date = now.strftime("%Y%m%d%H%M%S")
+        expire_date = (now + timedelta(minutes=15)).strftime("%Y%m%d%H%M%S")
 
         # Số tiền nhân 100 theo quy định của VNPAY
         vnp_amount = int(amount) * 100
@@ -57,6 +59,7 @@ class VNPayService:
             "vnp_ReturnUrl": self.return_url,
             "vnp_IpAddr": ip_address or "127.0.0.1",
             "vnp_CreateDate": create_date,
+            "vnp_ExpireDate": expire_date,
         }
 
         if bank_code:

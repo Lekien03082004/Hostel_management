@@ -19,6 +19,9 @@ import {
   Bell,
 } from 'lucide-react';
 import { bookingsApi, branchesApi } from '../api';
+import { useAuth } from '../context/AuthContext';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { fetchAllPages } from '../utils/pagination';
 import type { Booking, Branch, BookingStatus } from '../types';
 import {
   BookingDetailModal,
@@ -27,6 +30,9 @@ import {
 } from '../components/modals';
 
 export const BookingsPage: React.FC = () => {
+  const { user } = useAuth();
+  const isReceptionist = user?.employee?.role === 'receptionist' && !user.is_staff && !user.is_superuser;
+  const isBranchManager = user?.employee?.role === 'manager' && !user.is_staff && !user.is_superuser;
   // Data states
   const [bookings, setBookings] = useState<Booking[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -40,6 +46,8 @@ export const BookingsPage: React.FC = () => {
   const [selectedStatus, setSelectedStatus] = useState<string>('all');
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedDate, setSelectedDate] = useState<string>('');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
 
   // Modals state
   const [isWalkInOpen, setIsWalkInOpen] = useState(false);
@@ -59,17 +67,10 @@ export const BookingsPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const [branchesRes, bookingsRes] = await Promise.all([
-        branchesApi.getAll(),
-        bookingsApi.getBookings(),
+      const [branchesData, bookingsData] = await Promise.all([
+        fetchAllPages((page) => branchesApi.getAll({ page })),
+        fetchAllPages((page) => bookingsApi.getBookings({ page })),
       ]);
-
-      const branchesData = Array.isArray(branchesRes.data)
-        ? branchesRes.data
-        : (branchesRes.data as any).results || [];
-      const bookingsData = Array.isArray(bookingsRes.data)
-        ? bookingsRes.data
-        : (bookingsRes.data as any).results || [];
 
       setBranches(branchesData);
       setBookings(bookingsData);
@@ -83,8 +84,7 @@ export const BookingsPage: React.FC = () => {
   const reloadBookings = async () => {
     try {
       setRefreshing(true);
-      const res = await bookingsApi.getBookings();
-      const data = Array.isArray(res.data) ? res.data : (res.data as any).results || [];
+      const data = await fetchAllPages((page) => bookingsApi.getBookings({ page }));
       setBookings(data);
     } catch {
       setError('Lỗi làm mới dữ liệu.');
@@ -189,6 +189,9 @@ export const BookingsPage: React.FC = () => {
       return true;
     });
   }, [bookings, selectedBranchId, selectedStatus, selectedDate, searchTerm]);
+
+  useEffect(() => setCurrentPage(1), [selectedBranchId, selectedStatus, selectedDate, searchTerm]);
+  const pageBookings = filteredBookings.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   // Statistics calculation
   const stats = useMemo(() => {
@@ -510,7 +513,7 @@ export const BookingsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#EDE7DD]/70">
-                {filteredBookings.map((b) => {
+                {pageBookings.map((b) => {
                   const firstDetail = b.details?.[0];
                   const isLoadingAction = actionLoadingId === b.id;
 
@@ -646,7 +649,7 @@ export const BookingsPage: React.FC = () => {
                           {/* Check-out & Add service button */}
                           {b.status === 'checked_in' && (
                             <>
-                              <button
+                              <button hidden={isReceptionist}
                                 type="button"
                                 onClick={() => {
                                   setServiceBooking(b);
@@ -694,7 +697,7 @@ export const BookingsPage: React.FC = () => {
 
                           {/* Cancel button */}
                           {b.status !== 'checked_out' && b.status !== 'cancelled' && (
-                            <button
+                            <button hidden={isReceptionist}
                               type="button"
                               disabled={isLoadingAction}
                               onClick={() => {
@@ -719,6 +722,8 @@ export const BookingsPage: React.FC = () => {
         )}
       </div>
 
+      <PaginationControls currentPage={currentPage} totalItems={filteredBookings.length} pageSize={pageSize} onPageChange={setCurrentPage} />
+
       {/* Modals */}
       <WalkInBookingModal
         isOpen={isWalkInOpen}
@@ -734,6 +739,8 @@ export const BookingsPage: React.FC = () => {
         isOpen={isDetailOpen}
         onClose={() => setIsDetailOpen(false)}
         booking={detailBooking}
+        isReceptionist={isReceptionist}
+        isBranchManager={isBranchManager}
         onCheckIn={handleCheckIn}
         onCheckOut={handleCheckOut}
         onCancel={handleCancelBooking}

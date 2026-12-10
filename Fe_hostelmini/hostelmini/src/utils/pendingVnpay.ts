@@ -6,6 +6,7 @@ export interface PendingVNPayRecord {
   bookingId: number;
   bookingCode: string;
   invoiceId: number;
+  cancelToken: string;
   createdAt: number;
 }
 
@@ -63,7 +64,7 @@ export const cleanupPendingVNPay = (): Promise<PendingVNPayCleanupResult> => {
         return { cancelled: false };
       }
 
-      if (!record?.bookingId || !record?.invoiceId) {
+      if (!record?.bookingId || !record?.invoiceId || !record?.cancelToken) {
         clearPendingVNPay();
         return { cancelled: false };
       }
@@ -81,7 +82,7 @@ export const cleanupPendingVNPay = (): Promise<PendingVNPayCleanupResult> => {
       }
 
       try {
-        await bookingsApi.cancel(record.bookingId);
+        await bookingsApi.cancelPending(record.cancelToken);
         return { cancelled: true, bookingCode: record.bookingCode };
       } catch {
         return { cancelled: false };

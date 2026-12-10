@@ -21,6 +21,7 @@ export interface ServiceModalProps {
   onClose: () => void;
   editingService: Service | null;
   branches: Branch[];
+  defaultBranchId?: number;
   onSuccess: (service: Service, isNew: boolean) => void;
 }
 
@@ -38,6 +39,7 @@ export const ServiceModal: React.FC<ServiceModalProps> = ({
   onClose,
   editingService,
   branches,
+  defaultBranchId,
   onSuccess,
 }) => {
   const [name, setName] = useState('');
@@ -70,13 +72,13 @@ export const ServiceModal: React.FC<ServiceModalProps> = ({
         setCategory('food_beverage');
         setUnit('suất');
         setPrice('50000');
-        setBranchId('');
+        setBranchId(defaultBranchId ? String(defaultBranchId) : '');
         setDescription('');
         setImageUrl('');
         setIsActive(true);
       }
     }
-  }, [isOpen, editingService]);
+  }, [isOpen, editingService, defaultBranchId]);
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];

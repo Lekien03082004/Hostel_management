@@ -1,5 +1,4 @@
 from datetime import datetime
-from django.db.models import Q
 from django.utils.dateparse import parse_datetime, parse_date
 from rest_framework import viewsets, permissions, status
 from rest_framework.decorators import action
@@ -13,6 +12,13 @@ from .serializers import (
     RoomSerializer,
     SeasonSerializer,
     RoomPriceSerializer,
+)
+from bookings.models import Booking, BookingDetail
+from staff.permissions import (
+    IsAdminOrBranchManager,
+    IsAdminOrBranchManagerWritePublicReadOnly,
+    IsAdminWritePublicReadOnly,
+    get_branch_manager_branch_id,
 )
 
 
@@ -47,7 +53,7 @@ class StandardResultsSetPagination(PageNumberPagination):
 class RoomTypeViewSet(viewsets.ModelViewSet):
     queryset = RoomType.objects.prefetch_related("images").all().order_by("name")
     serializer_class = RoomTypeSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminWritePublicReadOnly]
     pagination_class = StandardResultsSetPagination
     search_fields = ["name", "bed_type"]
     ordering_fields = ["name", "max_occupancy", "area_sqm"]
@@ -67,10 +73,44 @@ class RoomTypeViewSet(viewsets.ModelViewSet):
 class RoomImageViewSet(viewsets.ModelViewSet):
     queryset = RoomImage.objects.select_related("room_type", "branch").all().order_by("sort_order")
     serializer_class = RoomImageSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrBranchManagerWritePublicReadOnly]
     filterset_fields = ["room_type", "branch", "is_primary"]
 
-    @action(detail=False, methods=["post"], url_path="upload", permission_classes=[permissions.IsAuthenticatedOrReadOnly])
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        if branch_id:
+            from django.db.models import Q
+            return queryset.filter(Q(branch_id=branch_id) | Q(branch__isnull=True))
+        return queryset
+
+    def _validate_manager_branch(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        target_branch = serializer.validated_data.get("branch", getattr(serializer.instance, "branch", None))
+        if branch_id and (not target_branch or target_branch.id != branch_id):
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Chỉ được quản lý ảnh thuộc chi nhánh được phân công.")
+
+    def perform_create(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        if branch_id and serializer.instance.branch_id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Không thể chỉnh sửa ảnh dùng chung toàn hệ thống.")
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_destroy(self, instance):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        if branch_id and instance.branch_id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("KhÃ´ng thá»ƒ xÃ³a áº£nh dÃ¹ng chung toÃ n há»‡ thá»‘ng.")
+        instance.delete()
+
+    @action(detail=False, methods=["post"], url_path="upload", permission_classes=[IsAdminOrBranchManagerWritePublicReadOnly])
     def upload(self, request):
         file_obj = request.FILES.get("file") or request.FILES.get("image")
         if not file_obj:
@@ -93,7 +133,7 @@ class RoomImageViewSet(viewsets.ModelViewSet):
 class RoomViewSet(viewsets.ModelViewSet):
     queryset = Room.objects.select_related("branch", "room_type").all().order_by("branch__code", "room_number")
     serializer_class = RoomSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrBranchManagerWritePublicReadOnly]
     pagination_class = StandardResultsSetPagination
     filterset_fields = ["branch", "room_type", "status", "floor", "is_active"]
     search_fields = ["room_number", "branch__name", "branch__code"]
@@ -101,6 +141,9 @@ class RoomViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         qs = Room.objects.select_related("branch", "room_type").all().order_by("branch__code", "room_number")
+        manager_branch_id = get_branch_manager_branch_id(self.request.user)
+        if manager_branch_id:
+            qs = qs.filter(branch_id=manager_branch_id)
         guests = self.request.query_params.get("guests") or self.request.query_params.get("min_occupancy")
         if guests and guests != "all":
             try:
@@ -109,6 +152,21 @@ class RoomViewSet(viewsets.ModelViewSet):
             except ValueError:
                 pass
         return qs
+
+    def _validate_manager_branch(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        room_branch = serializer.validated_data.get("branch")
+        if branch_id and room_branch and room_branch.id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Chỉ được quản lý phòng thuộc chi nhánh được phân công.")
+
+    def perform_create(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
 
     @action(detail=False, methods=["get"], url_path="available")
     def available(self, request):
@@ -166,14 +224,17 @@ class RoomViewSet(viewsets.ModelViewSet):
                 status=status.HTTP_400_BAD_REQUEST,
             )
 
-        # Import trễ để tránh circular import
-        from bookings.models import BookingDetail
-
-        # Tìm các phòng đã bị trùng lịch trong khoảng [check_in, check_out]
+        # Only live reservations block these dates. Completed, cancelled, and no-show
+        # bookings may retain their planned dates but must not keep rooms unavailable.
         overlapping_booking_rooms = BookingDetail.objects.filter(
-            Q(check_in_planned__lt=check_out) & Q(check_out_planned__gt=check_in)
-        ).exclude(
-            Q(status="cancelled") | Q(booking__status="cancelled")
+            check_in_planned__lt=check_out,
+            check_out_planned__gt=check_in,
+            status__in=[BookingDetail.Status.BOOKED, BookingDetail.Status.CHECKED_IN],
+            booking__status__in=[
+                Booking.Status.PENDING,
+                Booking.Status.CONFIRMED,
+                Booking.Status.CHECKED_IN,
+            ],
         ).values_list("room_id", flat=True)
 
         qs = (
@@ -186,6 +247,9 @@ class RoomViewSet(viewsets.ModelViewSet):
 
         if branch_id and branch_id != "all":
             qs = qs.filter(branch_id=branch_id)
+        manager_branch_id = get_branch_manager_branch_id(request.user)
+        if manager_branch_id:
+            qs = qs.filter(branch_id=manager_branch_id)
 
         if room_type_id and room_type_id != "all":
             qs = qs.filter(room_type_id=room_type_id)
@@ -211,7 +275,7 @@ class RoomViewSet(viewsets.ModelViewSet):
 class SeasonViewSet(viewsets.ModelViewSet):
     queryset = Season.objects.all().order_by("-start_date")
     serializer_class = SeasonSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminWritePublicReadOnly]
     search_fields = ["name"]
     ordering_fields = ["start_date", "end_date", "priority"]
 
@@ -219,6 +283,26 @@ class SeasonViewSet(viewsets.ModelViewSet):
 class RoomPriceViewSet(viewsets.ModelViewSet):
     queryset = RoomPrice.objects.select_related("branch", "room_type", "season").all().order_by("branch", "room_type")
     serializer_class = RoomPriceSerializer
-    permission_classes = [permissions.IsAuthenticatedOrReadOnly]
+    permission_classes = [IsAdminOrBranchManagerWritePublicReadOnly]
     filterset_fields = ["branch", "room_type", "season", "rate_type", "is_active"]
     ordering_fields = ["price", "created_at"]
+
+    def get_queryset(self):
+        queryset = super().get_queryset()
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        return queryset.filter(branch_id=branch_id) if branch_id else queryset
+
+    def _validate_manager_branch(self, serializer):
+        branch_id = get_branch_manager_branch_id(self.request.user)
+        price_branch = serializer.validated_data.get("branch")
+        if branch_id and price_branch and price_branch.id != branch_id:
+            from rest_framework.exceptions import PermissionDenied
+            raise PermissionDenied("Chỉ được quản lý bảng giá của chi nhánh được phân công.")
+
+    def perform_create(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()
+
+    def perform_update(self, serializer):
+        self._validate_manager_branch(serializer)
+        serializer.save()

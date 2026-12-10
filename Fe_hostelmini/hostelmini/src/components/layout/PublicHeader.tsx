@@ -5,6 +5,9 @@ import { useAuth } from '../../context/AuthContext';
 
 export const PublicHeader = () => {
   const { user, isAuthenticated } = useAuth();
+  const isAdmin = Boolean(user?.is_staff || user?.is_superuser);
+  const isReceptionist = user?.employee?.role === 'receptionist' && !isAdmin;
+  const isBranchManager = user?.employee?.role === 'manager' && !isAdmin;
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const location = useLocation();
 
@@ -71,6 +74,14 @@ export const PublicHeader = () => {
 
             {isAuthenticated ? (
               <div className="flex items-center gap-3">
+                {(isAdmin || isReceptionist || isBranchManager) && (
+                  <Link
+                    to={isAdmin ? '/admin/revenue' : '/admin/bookings'}
+                    className="rounded-xl border border-amber-500/40 bg-amber-500/10 px-3.5 py-2 text-xs font-bold text-amber-300 transition-colors hover:bg-amber-400 hover:text-stone-950"
+                  >
+                    {isReceptionist ? 'Khu vực Lễ tân' : isBranchManager ? 'Khu vực Quản lý' : 'Khu vực Quản trị'}
+                  </Link>
+                )}
                 {/* NÚT TÊN TÀI KHOẢN (LÊ ĐÌNH KIÊN): KHI NHẤN VÀO SẼ VÀO TRANG CÁ NHÂN */}
                 <Link
                   to="/profile"
@@ -142,13 +153,13 @@ export const PublicHeader = () => {
 
           <div className="pt-3 border-t border-stone-800 flex flex-col gap-2">
             {isAuthenticated ? (
-              user?.is_staff || user?.is_superuser ? (
+              user?.is_staff || user?.is_superuser || user?.employee?.role === 'receptionist' || user?.employee?.role === 'manager' ? (
                 <Link
-                  to="/admin/rooms"
+                  to={isAdmin ? '/admin/revenue' : '/admin/bookings'}
                   onClick={() => setMobileMenuOpen(false)}
                   className="w-full text-center py-2.5 rounded-xl bg-amber-400 text-stone-950 text-xs font-bold uppercase tracking-wider"
                 >
-                  Vào Trang Quản Trị
+                  {isReceptionist ? 'Khu v\u1ef1c L\u1ec5 t\u00e2n' : isBranchManager ? 'Khu v\u1ef1c Qu\u1ea3n l\u00fd' : 'Khu v\u1ef1c Qu\u1ea3n tr\u1ecb'}
                 </Link>
               ) : (
                 <Link

@@ -108,7 +108,6 @@ const DEFAULT_BRANCHES: BranchItem[] = [
     address: '36 Hàng Bè, Phường Hàng Bạc, Quận Hoàn Kiếm',
     description: 'Trung tâm Phố Cổ, cách Hồ Hoàn Kiếm 3 phút đi bộ. Kiến trúc Indochine cổ kính kết hợp quầy bar sân thượng ngắm tháp Rùa.',
     image: 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80',
-    roomsCount: 42,
     rating: '4.9',
   },
   {
@@ -118,7 +117,6 @@ const DEFAULT_BRANCHES: BranchItem[] = [
     address: '88 Nguyễn Huệ, Phường Bến Nghé, Quận 1',
     description: 'Tọa lạc tại đại lộ Nguyễn Huệ sầm uất. Không gian hiện đại, co-working space 24/7 và bể bơi vô cực ngắm hoàng hôn.',
     image: 'https://images.unsplash.com/photo-1542314831-068cd1dbfeeb?auto=format&fit=crop&w=800&q=80',
-    roomsCount: 56,
     rating: '4.9',
   },
   {
@@ -128,7 +126,6 @@ const DEFAULT_BRANCHES: BranchItem[] = [
     address: '120 Võ Nguyên Giáp, Bãi Biển Mỹ Khê, Quận Sơn Trà',
     description: 'Chỉ 50m ra bãi biển Mỹ Khê. Thiết kế mở đón trọn gió biển, tổ chức tiệc nướng BBQ bãi biển và tour khám phá bán đảo Sơn Trà.',
     image: 'https://images.unsplash.com/photo-1520250497591-112f2f40a3f4?auto=format&fit=crop&w=800&q=80',
-    roomsCount: 48,
     rating: '4.95',
   },
 ];
@@ -257,11 +254,11 @@ export const HomePage = () => {
         address: b.address,
         description: `Chi nhánh ${b.name} tọa lạc tại vị trí đắc địa ${b.address}. Tiện nghi chuẩn boutique cao cấp.`,
         image: b.image_url || 'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80',
-        roomsCount: b.total_floors ? b.total_floors * 10 : 40,
+        roomsCount: b.rooms_count,
         rating: '4.95',
-      }));
+      })).slice(0, 3);
     }
-    return DEFAULT_BRANCHES;
+    return DEFAULT_BRANCHES.slice(0, 3);
   }, [branches]);
 
   const handleOpenBooking = (type: RoomType) => {

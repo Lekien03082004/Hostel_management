@@ -40,7 +40,7 @@ export const BranchCard: React.FC<BranchCardProps> = ({
   const defaultImage =
     'https://images.unsplash.com/photo-1566073771259-6a8506099945?auto=format&fit=crop&w=800&q=80';
   const displayImage = branch.image || defaultImage;
-  const availableRooms = branch.roomsCount ?? branch.total_rooms ?? 40;
+  const roomCount = branch.roomsCount ?? branch.total_rooms;
 
   return (
     <div
@@ -99,7 +99,7 @@ export const BranchCard: React.FC<BranchCardProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-amber-600" />
-                Xem {availableRooms} phòng khả dụng
+                {typeof roomCount === 'number' ? `Xem ${roomCount} phòng` : 'Xem chi nhánh'}
               </span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </button>
@@ -110,7 +110,7 @@ export const BranchCard: React.FC<BranchCardProps> = ({
             >
               <span className="flex items-center gap-1.5">
                 <Building2 className="w-3.5 h-3.5 text-amber-600" />
-                Xem {availableRooms} phòng khả dụng
+                {typeof roomCount === 'number' ? `Xem ${roomCount} phòng` : 'Xem chi nhánh'}
               </span>
               <ArrowRight className="w-4 h-4 group-hover:translate-x-1 transition-transform" />
             </Link>

@@ -4,6 +4,7 @@ import type { Customer } from '../types';
 export interface CustomerQueryParams {
   search?: string;
   phone?: string;
+  page?: number;
 }
 
 export type CustomerPayload = Partial<Omit<Customer, 'id' | 'created_at' | 'updated_at'>>;

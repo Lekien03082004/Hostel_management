@@ -18,6 +18,8 @@ import {
   Briefcase,
 } from 'lucide-react';
 import { staffApi, branchesApi } from '../api';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { fetchAllPages } from '../utils/pagination';
 import type { SystemUser, Branch } from '../types';
 import { useAuth } from '../context/AuthContext';
 
@@ -33,6 +35,8 @@ export const UsersPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [roleFilter, setRoleFilter] = useState<'all' | 'user' | 'receptionist' | 'manager' | 'admin'>('all');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
 
   // Modals
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
@@ -68,17 +72,10 @@ export const UsersPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const [usersRes, branchesRes] = await Promise.all([
-        staffApi.getUsers(),
-        branchesApi.getAll(),
+      const [usersData, branchesData] = await Promise.all([
+        fetchAllPages((page) => staffApi.getUsers({ page })),
+        fetchAllPages((page) => branchesApi.getAll({ page })),
       ]);
-
-      const usersData = Array.isArray(usersRes.data)
-        ? usersRes.data
-        : (usersRes.data as any).results || [];
-      const branchesData = Array.isArray(branchesRes.data)
-        ? branchesRes.data
-        : (branchesRes.data as any).results || [];
 
       setUsers(usersData);
       setBranches(branchesData);
@@ -126,6 +123,9 @@ export const UsersPage: React.FC = () => {
       return true;
     });
   }, [users, roleFilter, statusFilter, searchTerm]);
+
+  useEffect(() => setCurrentPage(1), [roleFilter, statusFilter, searchTerm]);
+  const pageUsers = filteredUsers.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   // Metric counts
   const metrics = useMemo(() => {
@@ -531,7 +531,7 @@ export const UsersPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#F0ECE1]">
-                {filteredUsers.map((u) => {
+                {pageUsers.map((u) => {
                   const isCurrent = u.id === currentUser?.id;
                   const isSuper = u.is_superuser;
                   const roleCode = u.role_code || (isSuper ? 'admin' : 'user');
@@ -700,6 +700,8 @@ export const UsersPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PaginationControls currentPage={currentPage} totalItems={filteredUsers.length} pageSize={pageSize} onPageChange={setCurrentPage} />
 
       {/* MODAL 1: ADD NEW USER */}
       {isAddModalOpen && (

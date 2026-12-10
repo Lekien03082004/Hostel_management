@@ -22,6 +22,8 @@ import {
 import { branchesApi } from '../api';
 import type { Branch } from '../types';
 import { BranchModal } from '../components/modals';
+import { PaginationControls } from '../components/common/PaginationControls';
+import { fetchAllPages } from '../utils/pagination';
 
 export const BranchesPage: React.FC = () => {
   const [branches, setBranches] = useState<Branch[]>([]);
@@ -30,6 +32,8 @@ export const BranchesPage: React.FC = () => {
   const [successMsg, setSuccessMsg] = useState('');
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'active' | 'inactive'>('all');
+  const [currentPage, setCurrentPage] = useState(1);
+  const pageSize = 10;
   const navigate = useNavigate();
 
   // Modal states
@@ -40,8 +44,7 @@ export const BranchesPage: React.FC = () => {
     try {
       setLoading(true);
       setError('');
-      const res = await branchesApi.getAll();
-      const data = Array.isArray(res.data) ? res.data : (res.data as any).results || [];
+      const data = await fetchAllPages((page) => branchesApi.getAll({ page }));
       setBranches(data);
     } catch (err: any) {
       setError('Không thể tải danh sách chi nhánh. Vui lòng kiểm tra kết nối backend.');
@@ -110,6 +113,9 @@ export const BranchesPage: React.FC = () => {
       );
     });
   }, [branches, statusFilter, searchTerm]);
+
+  useEffect(() => setCurrentPage(1), [statusFilter, searchTerm]);
+  const pageBranches = filteredBranches.slice((currentPage - 1) * pageSize, currentPage * pageSize);
 
   return (
     <div className="space-y-6">
@@ -264,7 +270,7 @@ export const BranchesPage: React.FC = () => {
         </div>
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-          {filteredBranches.map((branch) => (
+          {pageBranches.map((branch) => (
             <div
               key={branch.id}
               className="flex flex-col justify-between rounded-3xl border border-[#E3DDD2] bg-white p-5 shadow-xs hover:shadow-xl transition-all duration-300 group overflow-hidden"
@@ -381,6 +387,8 @@ export const BranchesPage: React.FC = () => {
       )}
 
       {/* Modal Thêm / Sửa Chi nhánh */}
+      <PaginationControls currentPage={currentPage} totalItems={filteredBranches.length} pageSize={pageSize} onPageChange={setCurrentPage} />
+
       <BranchModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}

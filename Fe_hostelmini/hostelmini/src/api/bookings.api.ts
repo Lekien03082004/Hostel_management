@@ -2,6 +2,7 @@ import apiClient from './client';
 import type { Booking, Service, BookingSource, BookingService } from '../types';
 
 export interface BookingQueryParams {
+  page?: number;
   branch?: number | string;
   status?: string;
   search?: string;
@@ -11,6 +12,7 @@ export interface BookingQueryParams {
 }
 
 export interface ServiceQueryParams {
+  page?: number;
   branch?: number | string;
   category?: string;
   is_active?: boolean;
@@ -34,7 +36,7 @@ export const bookingsApi = {
     apiClient.get<Booking>(`/bookings/bookings/${id}/`),
 
   createBooking: (data: any) =>
-    apiClient.post<Booking>('/bookings/bookings/', data),
+    apiClient.post<Booking & { cancel_token: string }>('/bookings/bookings/', data),
 
   checkIn: (id: number | string) =>
     apiClient.post(`/bookings/bookings/${id}/check_in/`),
@@ -44,6 +46,12 @@ export const bookingsApi = {
 
   cancel: (id: number | string) =>
     apiClient.post(`/bookings/bookings/${id}/cancel/`),
+
+  cancelPending: (cancel_token: string) =>
+    apiClient.post('/bookings/bookings/cancel-pending/', { cancel_token }),
+
+  retryDeposit: (id: number | string) =>
+    apiClient.post<{ status: string; message: string }>(`/bookings/bookings/${id}/retry-deposit/`),
 
   requestCheckIn: (id: number | string, data?: { note?: string; checkin_note?: string; [key: string]: any }) =>
     apiClient.post(`/bookings/bookings/${id}/request_checkin/`, data),
