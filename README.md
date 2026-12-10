@@ -1,4 +1,4 @@
-# 🏨 Hostel_Do_an - Hệ Thống Quản Lý Hostel / Khách Sạn Mini
+#  Hostel_Do_an - Hệ Thống Quản Lý Hostel / Khách Sạn Mini
 
 Đồ án xây dựng hệ thống quản lý chuỗi nhà nghỉ / khách sạn mini (Hostel Management System) với kiến trúc Full-stack hiện đại:
 
@@ -31,7 +31,7 @@ Hostel_Do_an/
 
 ---
 
-## 🚀 Khởi chạy nhanh (Quick Start)
+##  Khởi chạy nhanh (Quick Start)
 
 ### 1. Khởi chạy Backend (`hostel_mini`)
 Chi tiết xem tại [hostel_mini/README.md](./hostel_mini/README.md).
