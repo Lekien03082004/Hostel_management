@@ -85,7 +85,13 @@ export const roomsApi = {
     apiClient.delete(`/rooms/types/${id}/`),
 
   // === ROOM PRICES (Bảng giá phòng) ===
-  getRoomPrices: (params?: { branch?: number | string; room_type?: number | string; rate_type?: string }) =>
+  getRoomPrices: (params?: {
+    branch?: number | string;
+    room_type?: number | string;
+    rate_type?: string;
+    page?: number | string;
+    page_size?: number | string;
+  }) =>
     apiClient.get<RoomPrice[]>('/rooms/prices/', { params }),
 
   createRoomPrice: (data: RoomPricePayload) =>
@@ -98,8 +104,8 @@ export const roomsApi = {
     apiClient.delete(`/rooms/prices/${id}/`),
 
   // === SEASONS (Mùa giá) ===
-  getSeasons: () =>
-    apiClient.get<Season[]>('/rooms/seasons/'),
+  getSeasons: (params?: { page?: number | string; page_size?: number | string }) =>
+    apiClient.get<Season[]>('/rooms/seasons/', { params }),
 
   // === IMAGE UPLOADS ===
   uploadRoomImage: (formData: FormData) =>

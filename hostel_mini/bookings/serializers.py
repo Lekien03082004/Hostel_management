@@ -157,11 +157,23 @@ class BookingDetailCreateInputSerializer(serializers.Serializer):
         return data
 
 
+class BookingCustomerCreateSerializer(CustomerSerializer):
+    """Allow booking creation to resolve an existing customer by ID card."""
+
+    id_card_number = serializers.CharField(
+        max_length=30,
+        required=False,
+        allow_null=True,
+        allow_blank=True,
+        validators=[],
+    )
+
+
 class BookingCreateSerializer(serializers.Serializer):
     branch = serializers.PrimaryKeyRelatedField(queryset=Branch.objects.filter(is_active=True))
     booking_source = serializers.PrimaryKeyRelatedField(queryset=BookingSource.objects.filter(is_active=True))
     customer_id = serializers.PrimaryKeyRelatedField(queryset=Customer.objects.all(), required=False, allow_null=True)
-    customer_data = CustomerSerializer(required=False, allow_null=True)
+    customer_data = BookingCustomerCreateSerializer(required=False, allow_null=True)
     note = serializers.CharField(required=False, allow_blank=True, default="")
     details = BookingDetailCreateInputSerializer(many=True)
 
@@ -178,6 +190,18 @@ class BookingCreateSerializer(serializers.Serializer):
             raise serializers.ValidationError("Cần cung cấp customer_id (khách có sẵn) hoặc customer_data (khách mới).")
         if not data.get("details"):
             raise serializers.ValidationError({"details": "Đơn đặt phòng cần ít nhất 1 chi tiết phòng."})
+
+        # Reuse the existing customer record when staff enters an ID card that
+        # is already registered. This still creates a new booking; it only avoids
+        # attempting to create a duplicate customer profile.
+        customer_data = data.get("customer_data")
+        id_card_number = (customer_data or {}).get("id_card_number")
+        if not data.get("customer_id") and id_card_number:
+            existing_customer = Customer.objects.filter(id_card_number=id_card_number).first()
+            if existing_customer:
+                data["customer_id"] = existing_customer
+                data["customer_data"] = None
+
         request = self.context.get("request")
         if request:
             from staff.permissions import get_branch_manager_branch_id
@@ -373,4 +397,5 @@ class BookingCreateSerializer(serializers.Serializer):
     def to_representation(self, instance):
         data = BookingSerializer(instance, context=self.context).data
         data["cancel_token"] = signing.dumps(instance.pk, salt="pending-booking-cancel", compress=True)
+        data["invoice_id"] = instance.invoices.order_by("-issued_at").values_list("id", flat=True).first()
         return data

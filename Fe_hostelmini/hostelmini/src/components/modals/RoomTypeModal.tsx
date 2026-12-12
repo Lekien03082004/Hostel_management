@@ -148,7 +148,6 @@ export const RoomTypeModal: React.FC<RoomTypeModalProps> = ({
       setError('Tên loại phòng là trường bắt buộc.');
       return;
     }
-
     // Assemble image payload
     const imagesPayload: { image_url: string; is_primary: boolean; sort_order: number }[] = [];
     if (primaryImage.trim()) {
@@ -189,7 +188,8 @@ export const RoomTypeModal: React.FC<RoomTypeModalProps> = ({
       }
       onClose();
     } catch (err: any) {
-      setError('Lỗi khi lưu loại phòng. Vui lòng kiểm tra lại thông tin.');
+      const detail = err.response?.data?.detail || err.response?.data?.error;
+      setError(detail || 'Lỗi khi lưu loại phòng. Vui lòng kiểm tra lại thông tin.');
     } finally {
       setSubmitting(false);
     }

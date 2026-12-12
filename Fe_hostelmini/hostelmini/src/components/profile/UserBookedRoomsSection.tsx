@@ -739,7 +739,7 @@ export const UserBookedRoomsSection: React.FC<UserBookedRoomsSectionProps> = () 
           <fieldset className="space-y-2">
             <legend className="block text-xs font-semibold text-stone-800">Phương thức thanh toán</legend>
             <div className="grid grid-cols-2 gap-2">
-              {([{ value: 'cash', label: 'Tiền mặt' }, { value: 'bank_transfer', label: 'Chuyển khoản' }, { value: 'vnpay', label: 'Thanh toán trực tuyến (VNPay)' }] as const).map((option) => (
+              {([{ value: 'cash', label: 'Tiền mặt' },  { value: 'vnpay', label: 'Thanh toán trực tuyến (VNPay)' }] as const).map((option) => (
                 <label key={option.value} className={`flex cursor-pointer items-center gap-2 rounded-xl border p-3 text-xs font-semibold ${checkoutPaymentMethod === option.value ? 'border-amber-600 bg-amber-50 text-amber-900' : 'border-stone-200 text-stone-700'}`}>
                   <input type="radio" name="profile-checkout-payment-method" value={option.value} checked={checkoutPaymentMethod === option.value} onChange={() => setCheckoutPaymentMethod(option.value)} />
                   {option.label}

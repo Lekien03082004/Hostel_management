@@ -111,6 +111,11 @@ class IsBookingCreator(BasePermission):
             return True
         if is_admin_user(user):
             return True
+        # The public booking form accepts customer details directly and requires
+        # an online deposit before the booking is confirmed. Allow that guest
+        # checkout without an account; staff walk-in creation remains protected.
+        if request.method == "POST" and request.data.get("online_payment") is True:
+            return True
         if not user or not user.is_authenticated or not user.is_active:
             return False
         if is_receptionist_user(user):

@@ -642,7 +642,7 @@ export const BookingsPage: React.FC = () => {
                               ) : (
                                 <CheckCircle2 className="h-3 w-3" />
                               )}
-                              <span>{b.checkin_requested ? 'Duyệt Check-in' : 'Nhận phòng'}</span>
+                              <span>{b.checkin_requested ? 'Duyệt Check-in' : 'Đã đăt phòng'}</span>
                             </button>
                           )}
 

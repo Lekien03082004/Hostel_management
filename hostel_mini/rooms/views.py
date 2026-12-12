@@ -276,6 +276,7 @@ class SeasonViewSet(viewsets.ModelViewSet):
     queryset = Season.objects.all().order_by("-start_date")
     serializer_class = SeasonSerializer
     permission_classes = [IsAdminWritePublicReadOnly]
+    pagination_class = StandardResultsSetPagination
     search_fields = ["name"]
     ordering_fields = ["start_date", "end_date", "priority"]
 
@@ -284,6 +285,7 @@ class RoomPriceViewSet(viewsets.ModelViewSet):
     queryset = RoomPrice.objects.select_related("branch", "room_type", "season").all().order_by("branch", "room_type")
     serializer_class = RoomPriceSerializer
     permission_classes = [IsAdminOrBranchManagerWritePublicReadOnly]
+    pagination_class = StandardResultsSetPagination
     filterset_fields = ["branch", "room_type", "season", "rate_type", "is_active"]
     ordering_fields = ["price", "created_at"]
 

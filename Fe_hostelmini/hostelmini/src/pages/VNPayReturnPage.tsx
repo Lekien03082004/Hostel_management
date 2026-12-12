@@ -83,9 +83,9 @@ export const VNPayReturnPage: React.FC = () => {
       } catch {
         // Keep the result unknown if local storage is unavailable.
       }
-      // A server/network error does not prove the bank payment failed. Clear the
-      // local auto-cancel token so this booking can be reconciled by an admin.
-      clearPendingVNPay();
+      // A server/network error does not prove the bank payment failed. Keep the
+      // token so the app can retry status lookup or cancel the unpaid hold when
+      // the customer returns to the site.
       setVerificationUnknown(true);
       setResult(null);
     } finally {

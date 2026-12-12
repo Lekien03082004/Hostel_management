@@ -26,6 +26,13 @@ function PendingBookingCleanup() {
   useEffect(() => {
     void cleanupPendingVNPay();
   }, [location.pathname]);
+  useEffect(() => {
+    const handlePageShow = () => {
+      void cleanupPendingVNPay();
+    };
+    window.addEventListener('pageshow', handlePageShow);
+    return () => window.removeEventListener('pageshow', handlePageShow);
+  }, []);
   return null;
 }
 

@@ -36,7 +36,7 @@ export const bookingsApi = {
     apiClient.get<Booking>(`/bookings/bookings/${id}/`),
 
   createBooking: (data: any) =>
-    apiClient.post<Booking & { cancel_token: string }>('/bookings/bookings/', data),
+    apiClient.post<Booking & { cancel_token: string; invoice_id: number | null }>('/bookings/bookings/', data),
 
   checkIn: (id: number | string) =>
     apiClient.post(`/bookings/bookings/${id}/check_in/`),

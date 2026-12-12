@@ -19,13 +19,15 @@ import {
   Maximize2,
   Lock,
   Check,
+  Eye,
 } from 'lucide-react';
 import { roomsApi, branchesApi } from '../api';
-import type { Room, RoomType, RoomPrice, Branch, RoomStatus } from '../types';
+import type { Room, RoomType, RoomPrice, Branch, RoomStatus, Season } from '../types';
 import { RoomModal, RoomTypeModal, QuickStatusModal } from '../components/modals';
+import { Modal } from '../components/common/Modal';
 import { useAuth } from '../context/AuthContext';
 
-type ActiveTab = 'rack' | 'table' | 'pricing';
+type ActiveTab = 'rack' | 'table' | 'pricing' | 'types';
 
 export const RoomsPage: React.FC = () => {
   const { user } = useAuth();
@@ -36,6 +38,7 @@ export const RoomsPage: React.FC = () => {
   const [roomTypes, setRoomTypes] = useState<RoomType[]>([]);
   const [branches, setBranches] = useState<Branch[]>([]);
   const [roomPrices, setRoomPrices] = useState<RoomPrice[]>([]);
+  const [seasons, setSeasons] = useState<Season[]>([]);
 
   // Loading & error
   const [loading, setLoading] = useState(true);
@@ -59,9 +62,26 @@ export const RoomsPage: React.FC = () => {
 
   const [isTypeModalOpen, setIsTypeModalOpen] = useState(false);
   const [editingType, setEditingType] = useState<RoomType | null>(null);
+  const [viewingType, setViewingType] = useState<RoomType | null>(null);
 
   const [isStatusModalOpen, setIsStatusModalOpen] = useState(false);
   const [statusTargetRoom, setStatusTargetRoom] = useState<Room | null>(null);
+
+  // Room price creation
+  const [isPriceFormOpen, setIsPriceFormOpen] = useState(false);
+  const [editingPrice, setEditingPrice] = useState<RoomPrice | null>(null);
+  const [isSavingPrice, setIsSavingPrice] = useState(false);
+  const [priceFormError, setPriceFormError] = useState('');
+  const [priceForm, setPriceForm] = useState({
+    branch: '',
+    roomType: '',
+    season: '',
+    rateType: 'daily' as RoomPrice['rate_type'],
+    price: '',
+    firstHours: '',
+    extraHourPrice: '',
+    isActive: true,
+  });
 
   // Load all initial data
   const fetchData = async () => {
@@ -69,11 +89,12 @@ export const RoomsPage: React.FC = () => {
       setLoading(true);
       setError('');
 
-      const [branchesRes, typesRes, roomsRes, pricesRes] = await Promise.all([
+      const [branchesRes, typesRes, roomsRes, pricesRes, seasonsRes] = await Promise.all([
         branchesApi.getAll(),
-        roomsApi.getRoomTypes(),
+        roomsApi.getRoomTypes({ page_size: 'all' }),
         roomsApi.getRooms({ no_page: 'true', page_size: 'all' } as any),
-        roomsApi.getRoomPrices(),
+        roomsApi.getRoomPrices({ page_size: 'all' }),
+        roomsApi.getSeasons({ page_size: 'all' }),
       ]);
 
       const branchesData = Array.isArray(branchesRes.data)
@@ -88,11 +109,15 @@ export const RoomsPage: React.FC = () => {
       const pricesData = Array.isArray(pricesRes.data)
         ? pricesRes.data
         : (pricesRes.data as any).results || [];
+      const seasonsData = Array.isArray(seasonsRes.data)
+        ? seasonsRes.data
+        : (seasonsRes.data as any).results || [];
 
       setBranches(branchesData);
       setRoomTypes(typesData);
       setRooms(roomsData);
       setRoomPrices(pricesData);
+      setSeasons(seasonsData);
 
     } catch (err: any) {
       setError('Không thể kết nối đến máy chủ lấy dữ liệu phòng. Vui lòng kiểm tra backend.');
@@ -109,6 +134,104 @@ export const RoomsPage: React.FC = () => {
   const showNotification = (msg: string) => {
     setSuccessMsg(msg);
     setTimeout(() => setSuccessMsg(''), 4000);
+  };
+
+  const handleEditPrice = (price: RoomPrice) => {
+    setEditingPrice(price);
+    setPriceForm({
+      branch: String(price.branch),
+      roomType: String(price.room_type),
+      season: price.season ? String(price.season) : '',
+      rateType: price.rate_type,
+      price: String(price.price),
+      firstHours: price.first_hours ? String(price.first_hours) : '',
+      extraHourPrice: price.extra_hour_price ? String(price.extra_hour_price) : '',
+      isActive: price.is_active,
+    });
+    setPriceFormError('');
+    setIsPriceFormOpen(true);
+  };
+
+  const handleOpenPriceForm = () => {
+    setEditingPrice(null);
+    setPriceForm({
+      branch: selectedBranchId !== 'all' ? selectedBranchId : String(branches[0]?.id || ''),
+      roomType: '', season: '', rateType: 'daily', price: '', firstHours: '', extraHourPrice: '', isActive: true,
+    });
+    setPriceFormError('');
+    setIsPriceFormOpen(true);
+  };
+
+  const handleDeletePrice = async (price: RoomPrice) => {
+    if (!window.confirm(`Xóa mức giá ${price.room_type_name || 'phòng'} tại ${price.branch_code || 'chi nhánh này'}?`)) return;
+    try {
+      await roomsApi.deleteRoomPrice(price.id);
+      showNotification('Đã xóa mức giá phòng.');
+      await fetchData();
+    } catch (err: any) {
+      alert(err.response?.data?.detail || 'Không thể xóa mức giá phòng. Vui lòng thử lại.');
+    }
+  };
+
+  const handleCreateRoomPrice = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+    setPriceFormError('');
+
+    const branchId = Number(priceForm.branch);
+    const roomTypeId = Number(priceForm.roomType);
+    const amount = Number(priceForm.price);
+    if (!branchId || !roomTypeId || !Number.isFinite(amount) || amount <= 0) {
+      setPriceFormError('Vui lòng chọn chi nhánh, loại phòng và nhập đơn giá lớn hơn 0.');
+      return;
+    }
+
+    const seasonId = priceForm.season ? Number(priceForm.season) : null;
+    const duplicatePrice = roomPrices.some((item) => item.id !== editingPrice?.id &&
+      item.branch === branchId
+      && item.room_type === roomTypeId
+      && (item.season ?? null) === seasonId
+      && item.rate_type === priceForm.rateType
+    );
+    if (duplicatePrice) {
+      setPriceFormError('Mức giá cho chi nhánh, loại phòng, mùa giá và hình thức thuê này đã tồn tại.');
+      return;
+    }
+
+    try {
+      setIsSavingPrice(true);
+      const payload = {
+        branch: branchId,
+        room_type: roomTypeId,
+        season: seasonId,
+        rate_type: priceForm.rateType,
+        price: amount,
+        first_hours: priceForm.rateType === 'hourly' && priceForm.firstHours
+          ? Number(priceForm.firstHours)
+          : null,
+        extra_hour_price: priceForm.rateType === 'hourly' && priceForm.extraHourPrice
+          ? Number(priceForm.extraHourPrice)
+          : null,
+        is_active: priceForm.isActive,
+      };
+      if (editingPrice) await roomsApi.updateRoomPrice(editingPrice.id, payload);
+      else await roomsApi.createRoomPrice(payload);
+      setIsPriceFormOpen(false);
+      setEditingPrice(null);
+      showNotification(editingPrice ? 'Đã cập nhật mức giá phòng.' : 'Đã thêm giá cho hạng phòng.');
+      await fetchData();
+    } catch (err: any) {
+      const responseData = err.response?.data;
+      const firstMessage = responseData && typeof responseData === 'object'
+        ? Object.values(responseData).flat().find((value) => typeof value === 'string')
+        : undefined;
+      setPriceFormError(
+        responseData?.detail
+        || responseData?.error
+        || (typeof firstMessage === 'string' ? firstMessage : 'Không thể thêm mức giá phòng. Vui lòng thử lại.'),
+      );
+    } finally {
+      setIsSavingPrice(false);
+    }
   };
 
   // Quick 1-click status change (e.g. from cleaning to available)
@@ -230,6 +353,30 @@ export const RoomsPage: React.FC = () => {
     setIsTypeModalOpen(true);
   };
 
+  const handleOpenEditTypeModal = (type: RoomType) => {
+    setEditingType(type);
+    setIsTypeModalOpen(true);
+  };
+
+  const handleDeleteRoomType = async (type: RoomType) => {
+    const roomCount = rooms.filter((room) => room.room_type === type.id).length;
+    const prompt = roomCount
+      ? `Hạng phòng “${type.name}” đang được ${roomCount} phòng sử dụng. Bạn cần xóa hoặc chuyển các phòng đó trước. Vẫn thử xóa hạng phòng?`
+      : `Bạn có chắc muốn xóa hạng phòng “${type.name}”?`;
+    if (!window.confirm(prompt)) return;
+    try {
+      await roomsApi.deleteRoomType(type.id);
+      setRoomTypes((current) => current.filter((item) => item.id !== type.id));
+      setRoomPrices((current) => current.filter((price) => price.room_type !== type.id));
+      if (viewingType?.id === type.id) setViewingType(null);
+      showNotification(`Đã xóa hạng phòng ${type.name}.`);
+    } catch (err: any) {
+      const responseData = err.response?.data;
+      const message = responseData?.detail || responseData?.error || 'Không thể xóa hạng phòng vì đang được phòng hoặc dữ liệu khác sử dụng.';
+      alert(message);
+    }
+  };
+
   // Helper for Status Badge & Colors
   const getStatusBadge = (status: RoomStatus) => {
     switch (status) {
@@ -312,15 +459,6 @@ export const RoomsPage: React.FC = () => {
           >
             <RefreshCw className={`h-3.5 w-3.5 ${loading ? 'animate-spin' : ''}`} />
             <span className="hidden sm:inline">Tải lại</span>
-          </button>
-
-          <button hidden={isReceptionist || isBranchManager}
-            type="button"
-            onClick={handleOpenAddTypeModal}
-            className="flex items-center gap-1.5 rounded-xl border border-stone-300 bg-white px-3.5 py-2.5 text-xs font-semibold text-stone-800 hover:bg-stone-50 transition-all cursor-pointer shadow-xs"
-          >
-            <BedDouble className="h-4 w-4 text-amber-700" />
-            <span>Thêm loại phòng</span>
           </button>
 
           <button hidden={isReceptionist}
@@ -473,6 +611,18 @@ export const RoomsPage: React.FC = () => {
               <DollarSign className="h-3.5 w-3.5" />
               <span>Bảng giá</span>
             </button>
+            <button
+              type="button"
+              onClick={() => setActiveTab('types')}
+              className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-all cursor-pointer ${
+                activeTab === 'types'
+                  ? 'bg-stone-950 text-amber-300 shadow-xs'
+                  : 'text-stone-600 hover:text-stone-900'
+              }`}
+            >
+              <BedDouble className="h-3.5 w-3.5" />
+              <span>Hạng phòng</span>
+            </button>
           </div>
         </div>
 
@@ -576,6 +726,56 @@ export const RoomsPage: React.FC = () => {
         </div>
       ) : (
         <>
+          {activeTab === 'types' && (
+            <section className="space-y-4">
+              <div className="flex items-center justify-between">
+                <div>
+                  <h3 className="font-serif text-xl font-bold text-stone-900">Quản lý hạng phòng</h3>
+                  <p className="mt-1 text-xs text-stone-500">Xem thông tin, chỉnh sửa hoặc xóa hạng phòng và kiểm tra giá đang áp dụng.</p>
+                </div>
+                {!isReceptionist && !isBranchManager && (
+                  <button type="button" onClick={handleOpenAddTypeModal} className="inline-flex items-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-stone-800">
+                    <Plus className="h-4 w-4" /> Thêm hạng phòng
+                  </button>
+                )}
+              </div>
+              {roomTypes.length === 0 ? (
+                <div className="rounded-2xl border border-dashed border-stone-300 bg-white p-10 text-center text-sm text-stone-500">Chưa có hạng phòng.</div>
+              ) : (
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2 xl:grid-cols-3">
+                  {roomTypes.map((type) => {
+                    const cover = type.images?.find((image) => image.is_primary)?.image_url || type.images?.[0]?.image_url;
+                    const roomCount = rooms.filter((room) => room.room_type === type.id).length;
+                    const typePrices = roomPrices.filter((price) => price.room_type === type.id);
+                    return (
+                      <article key={type.id} className="overflow-hidden rounded-2xl border border-[#E3DDD2] bg-white shadow-xs">
+                        {cover ? <img src={cover} alt={type.name} className="h-40 w-full object-cover" /> : <div className="flex h-40 items-center justify-center bg-stone-100 text-stone-400"><BedDouble className="h-10 w-10" /></div>}
+                        <div className="space-y-3 p-4">
+                          <div className="flex items-start justify-between gap-3">
+                            <div>
+                              <h4 className="font-serif text-lg font-bold text-stone-900">{type.name}</h4>
+                              <p className="mt-1 text-xs text-stone-500">{type.bed_type || 'Chưa thiết lập giường'} · {type.area_sqm || '—'} m² · Tối đa {type.max_occupancy} khách</p>
+                            </div>
+                            <span className="shrink-0 rounded-full bg-stone-100 px-2.5 py-1 text-[11px] font-semibold text-stone-600">{roomCount} phòng</span>
+                          </div>
+                          <p className="line-clamp-2 min-h-8 text-xs text-stone-600">{type.description || 'Chưa có mô tả.'}</p>
+                          <p className="text-[11px] text-stone-500">{typePrices.length} mức giá · {type.images?.length || 0} ảnh</p>
+                          <div className="flex flex-wrap gap-2 border-t border-stone-100 pt-3">
+                            <button type="button" onClick={() => setViewingType(type)} className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-3 py-2 text-xs font-semibold text-stone-700 hover:bg-stone-50"><Eye className="h-3.5 w-3.5" /> Xem</button>
+                            {!isReceptionist && !isBranchManager && <>
+                              <button type="button" onClick={() => handleOpenEditTypeModal(type)} className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 px-3 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-50"><Edit2 className="h-3.5 w-3.5" /> Sửa</button>
+                              <button type="button" onClick={() => handleDeleteRoomType(type)} className="inline-flex items-center gap-1.5 rounded-lg border border-rose-200 px-3 py-2 text-xs font-semibold text-rose-700 hover:bg-rose-50"><Trash2 className="h-3.5 w-3.5" /> Xóa</button>
+                            </>}
+                          </div>
+                        </div>
+                      </article>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+          )}
+
           {/* TAB 1: ROOM RACK (MATRIX VIEW BY FLOORS) */}
           {activeTab === 'rack' && (
             <div className="space-y-8">
@@ -864,14 +1064,176 @@ export const RoomsPage: React.FC = () => {
           {/* TAB 4: ROOM PRICING MANAGEMENT */}
           {activeTab === 'pricing' && (
             <div className="rounded-3xl border border-[#E3DDD2] bg-white p-6 shadow-xs space-y-6">
-              <div>
-                <h3 className="font-serif text-lg font-bold text-stone-900">
-                  Bảng giá Niêm Yết Theo Loại Phòng
-                </h3>
-                <p className="text-xs text-stone-500 font-light mt-0.5">
-                  Đơn giá theo giờ, theo ngày được áp dụng tự động khi khách đặt phòng hoặc nhận phòng.
-                </p>
+              <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                <div>
+                  <h3 className="font-serif text-lg font-bold text-stone-900">
+                    Bảng giá Niêm Yết Theo Loại Phòng
+                  </h3>
+                  <p className="text-xs text-stone-500 font-light mt-0.5">
+                    Đơn giá theo giờ, theo ngày được áp dụng tự động khi khách đặt phòng hoặc nhận phòng.
+                  </p>
+                </div>
+                {!isReceptionist && (
+                  <button type="button" onClick={handleOpenPriceForm} className="inline-flex items-center justify-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold text-amber-300 shadow-xs hover:bg-stone-800">
+                    <Plus className="h-4 w-4" /> Thêm giá theo hạng phòng
+                  </button>
+                )}
               </div>
+
+              {isPriceFormOpen && (
+                <form
+                  onSubmit={handleCreateRoomPrice}
+                  className="space-y-4 rounded-2xl border border-amber-200 bg-amber-50/50 p-4"
+                >
+                  <div>
+                    <h4 className="text-sm font-bold text-stone-900">{editingPrice ? 'Chỉnh sửa mức giá phòng' : 'Thêm giá theo hạng phòng'}</h4>
+                    <p className="mt-1 text-xs text-stone-500">
+                      Chọn đúng chi nhánh và loại phòng. Giá mặc định dùng khi ngày lưu trú không thuộc mùa giá cụ thể.
+                    </p>
+                  </div>
+
+                  {priceFormError && (
+                    <div className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
+                      <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+                      <span>{priceFormError}</span>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-3">
+                    <label className="space-y-1 text-xs font-semibold text-stone-700">
+                      <span>Chi nhánh *</span>
+                      <select
+                        required
+                        value={priceForm.branch}
+                        onChange={(event) => setPriceForm((current) => ({ ...current, branch: event.target.value }))}
+                        className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                      >
+                        <option value="">Chọn chi nhánh</option>
+                        {branches.map((branch) => (
+                          <option key={branch.id} value={branch.id}>{branch.code} - {branch.name}</option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-xs font-semibold text-stone-700">
+                      <span>Loại phòng *</span>
+                      <select
+                        required
+                        value={priceForm.roomType}
+                        onChange={(event) => setPriceForm((current) => ({ ...current, roomType: event.target.value }))}
+                        className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                      >
+                        <option value="">Chọn loại phòng</option>
+                        {roomTypes.map((roomType) => (
+                          <option key={roomType.id} value={roomType.id}>{roomType.name}</option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-xs font-semibold text-stone-700">
+                      <span>Mùa giá</span>
+                      <select
+                        value={priceForm.season}
+                        onChange={(event) => setPriceForm((current) => ({ ...current, season: event.target.value }))}
+                        className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                      >
+                        <option value="">Giá mặc định</option>
+                        {seasons.map((season) => (
+                          <option key={season.id} value={season.id}>
+                            {season.name} ({season.start_date} – {season.end_date})
+                          </option>
+                        ))}
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-xs font-semibold text-stone-700">
+                      <span>Hình thức thuê *</span>
+                      <select
+                        required
+                        value={priceForm.rateType}
+                        onChange={(event) => setPriceForm((current) => ({
+                          ...current,
+                          rateType: event.target.value as RoomPrice['rate_type'],
+                        }))}
+                        className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                      >
+                        <option value="daily">Theo ngày (đêm)</option>
+                        <option value="hourly">Theo giờ</option>
+                        <option value="monthly">Theo tháng</option>
+                      </select>
+                    </label>
+
+                    <label className="space-y-1 text-xs font-semibold text-stone-700">
+                      <span>Đơn giá (VNĐ) *</span>
+                      <input
+                        required
+                        type="number"
+                        min="1"
+                        step="1"
+                        value={priceForm.price}
+                        onChange={(event) => setPriceForm((current) => ({ ...current, price: event.target.value }))}
+                        placeholder="Ví dụ: 850000"
+                        className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                      />
+                    </label>
+
+                    {priceForm.rateType === 'hourly' && (
+                      <>
+                        <label className="space-y-1 text-xs font-semibold text-stone-700">
+                          <span>Số giờ đầu trong giá (tùy chọn)</span>
+                          <input
+                            type="number"
+                            min="1"
+                            value={priceForm.firstHours}
+                            onChange={(event) => setPriceForm((current) => ({ ...current, firstHours: event.target.value }))}
+                            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                          />
+                        </label>
+                        <label className="space-y-1 text-xs font-semibold text-stone-700">
+                          <span>Giá phụ trội mỗi giờ (tùy chọn)</span>
+                          <input
+                            type="number"
+                            min="0"
+                            step="1000"
+                            value={priceForm.extraHourPrice}
+                            onChange={(event) => setPriceForm((current) => ({ ...current, extraHourPrice: event.target.value }))}
+                            className="w-full rounded-xl border border-stone-300 bg-white px-3 py-2.5"
+                          />
+                        </label>
+                      </>
+                    )}
+                  </div>
+
+                  <label className="inline-flex items-center gap-2 text-xs font-semibold text-stone-700">
+                    <input
+                      type="checkbox"
+                      checked={priceForm.isActive}
+                      onChange={(event) => setPriceForm((current) => ({ ...current, isActive: event.target.checked }))}
+                      className="h-4 w-4 accent-amber-700"
+                    />
+                    Áp dụng mức giá này
+                  </label>
+
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => { setIsPriceFormOpen(false); setPriceFormError(''); }}
+                      disabled={isSavingPrice}
+                      className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-semibold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
+                    >
+                      Hủy
+                    </button>
+                    <button
+                      type="submit"
+                      disabled={isSavingPrice || branches.length === 0 || roomTypes.length === 0}
+                      className="inline-flex items-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold text-amber-300 hover:bg-stone-800 disabled:opacity-50"
+                    >
+                      {isSavingPrice && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                      {editingPrice ? 'Cập nhật giá' : 'Lưu giá'}
+                    </button>
+                  </div>
+                </form>
+              )}
 
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-xs sm:text-sm">
@@ -884,12 +1246,13 @@ export const RoomsPage: React.FC = () => {
                       <th className="px-6 py-4">Đơn giá niêm yết</th>
                       <th className="px-6 py-4">Phụ trội / giờ</th>
                       <th className="px-6 py-4">Trạng thái</th>
+                      {!isReceptionist && <th className="px-6 py-4">Thao tác</th>}
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#F0ECE4] text-stone-700">
                     {roomPrices.length === 0 ? (
                       <tr>
-                        <td colSpan={7} className="text-center py-8 text-stone-400 italic">
+                        <td colSpan={isReceptionist ? 7 : 8} className="text-center py-8 text-stone-400 italic">
                           Chưa có bảng giá được cấu hình.
                         </td>
                       </tr>
@@ -923,10 +1286,23 @@ export const RoomsPage: React.FC = () => {
                               : '—'}
                           </td>
                           <td className="px-6 py-4">
-                            <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-md border border-emerald-200">
-                              Áp dụng
+                            <span className={`text-[11px] font-bold px-2 py-0.5 rounded-md border ${p.is_active
+                              ? 'text-emerald-700 bg-emerald-50 border-emerald-200'
+                              : 'text-stone-600 bg-stone-100 border-stone-200'
+                            }`}>
+                              {p.is_active ? 'Áp dụng' : 'Tạm dừng'}
                             </span>
                           </td>
+                          {!isReceptionist && (
+                            <td className="px-6 py-4 whitespace-nowrap">
+                              <button type="button" onClick={() => handleEditPrice(p)} className="mr-3 inline-flex items-center gap-1 text-amber-800 hover:text-amber-950" aria-label="Sửa giá">
+                                <Edit2 className="h-4 w-4" /> Sửa
+                              </button>
+                              <button type="button" onClick={() => handleDeletePrice(p)} className="inline-flex items-center gap-1 text-rose-600 hover:text-rose-800" aria-label="Xóa giá">
+                                <Trash2 className="h-4 w-4" /> Xóa
+                              </button>
+                            </td>
+                          )}
                         </tr>
                       ))
                     )}
@@ -953,6 +1329,43 @@ export const RoomsPage: React.FC = () => {
       />}
 
       {/* MODAL 2: THÊM / SỬA LOẠI PHÒNG */}
+      <Modal
+        isOpen={!!viewingType}
+        onClose={() => setViewingType(null)}
+        title={viewingType?.name || 'Chi tiết hạng phòng'}
+        maxWidth="max-w-3xl"
+      >
+        {viewingType && (
+          <div className="space-y-5">
+            {viewingType.images?.length ? (
+              <div className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+                {viewingType.images.map((image) => <img key={image.id} src={image.image_url} alt={viewingType.name} className="h-36 w-full rounded-xl object-cover" />)}
+              </div>
+            ) : <div className="rounded-xl bg-stone-100 p-8 text-center text-sm text-stone-500">Chưa có hình ảnh.</div>}
+            <div className="grid grid-cols-2 gap-3 rounded-xl bg-stone-50 p-4 text-sm">
+              <div><span className="text-xs text-stone-500">Sức chứa</span><p className="font-semibold">Tối đa {viewingType.max_occupancy} khách</p></div>
+              <div><span className="text-xs text-stone-500">Loại giường</span><p className="font-semibold">{viewingType.bed_type || 'Chưa thiết lập'}</p></div>
+              <div><span className="text-xs text-stone-500">Diện tích</span><p className="font-semibold">{viewingType.area_sqm || '—'} m²</p></div>
+              <div><span className="text-xs text-stone-500">Số phòng đang dùng</span><p className="font-semibold">{rooms.filter((room) => room.room_type === viewingType.id).length}</p></div>
+            </div>
+            <div><h4 className="mb-1 text-sm font-bold">Mô tả</h4><p className="whitespace-pre-wrap text-sm text-stone-600">{viewingType.description || 'Chưa có mô tả.'}</p></div>
+            <div>
+              <h4 className="mb-2 text-sm font-bold">Các mức giá</h4>
+              <div className="overflow-x-auto rounded-xl border border-stone-200">
+                <table className="w-full text-left text-xs">
+                  <thead className="bg-stone-50 text-stone-600"><tr><th className="p-3">Chi nhánh</th><th className="p-3">Hình thức</th><th className="p-3">Mùa</th><th className="p-3">Giá</th><th className="p-3">Trạng thái</th></tr></thead>
+                  <tbody className="divide-y divide-stone-100">
+                    {roomPrices.filter((price) => price.room_type === viewingType.id).map((price) => <tr key={price.id}><td className="p-3">{price.branch_code} - {price.branch_name}</td><td className="p-3">{price.rate_type === 'daily' ? 'Theo đêm' : price.rate_type === 'hourly' ? 'Theo giờ' : 'Theo tháng'}</td><td className="p-3">{price.season_name || 'Giá mặc định'}</td><td className="p-3 font-semibold">{Number(price.price).toLocaleString('vi-VN')} đ</td><td className="p-3">{price.is_active ? 'Áp dụng' : 'Tạm dừng'}</td></tr>)}
+                    {roomPrices.every((price) => price.room_type !== viewingType.id) && <tr><td colSpan={5} className="p-4 text-center text-stone-500">Chưa cấu hình giá.</td></tr>}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            {!isReceptionist && !isBranchManager && <div className="flex justify-end"><button type="button" onClick={() => { const type = viewingType; setViewingType(null); handleOpenEditTypeModal(type); }} className="inline-flex items-center gap-2 rounded-xl bg-stone-950 px-4 py-2.5 text-xs font-bold text-amber-300"><Edit2 className="h-4 w-4" /> Sửa hạng phòng</button></div>}
+          </div>
+        )}
+      </Modal>
+
       {!isReceptionist && !isBranchManager && <RoomTypeModal
         isOpen={isTypeModalOpen}
         onClose={() => setIsTypeModalOpen(false)}

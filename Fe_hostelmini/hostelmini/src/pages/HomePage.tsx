@@ -147,7 +147,7 @@ export const HomePage = () => {
         const [typesRes, branchesRes, pricesRes] = await Promise.all([
           roomsApi.getRoomTypes(),
           branchesApi.getAll(),
-          roomsApi.getRoomPrices(),
+          roomsApi.getRoomPrices({ page_size: 'all' }),
         ]);
 
         const tData = Array.isArray(typesRes.data)

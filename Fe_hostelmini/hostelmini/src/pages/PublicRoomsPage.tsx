@@ -99,7 +99,7 @@ export const PublicRoomsPage: React.FC = () => {
         const [typesRes, branchesRes, pricesRes, roomsRes] = await Promise.all([
           roomsApi.getRoomTypes({ no_page: 'true', page_size: 'all' } as any),
           branchesApi.getAll(),
-          roomsApi.getRoomPrices(),
+          roomsApi.getRoomPrices({ page_size: 'all' }),
           roomsApi.getRooms({ no_page: 'true', page_size: 'all' } as any),
         ]);
 

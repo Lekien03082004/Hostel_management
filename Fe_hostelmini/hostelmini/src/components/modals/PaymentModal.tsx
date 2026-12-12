@@ -1,9 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import {
-  CreditCard,
   Banknote,
-  Building2,
-  Wallet,
   AlertCircle,
   Loader2,
   CheckCircle2,
@@ -209,10 +206,10 @@ export const PaymentModal: React.FC<PaymentModalProps> = ({
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
             {[
               { id: 'cash', label: 'Tiền mặt', icon: Banknote },
-              { id: 'bank_transfer', label: 'Chuyển khoản', icon: Building2 },
-              { id: 'credit_card', label: 'Quẹt thẻ', icon: CreditCard },
-              { id: 'e_wallet', label: 'Ví điện tử', icon: Wallet },
-              { id: 'vnpay', label: 'VNPay', icon: CreditCard },
+              // { id: 'bank_transfer', label: 'Chuyển khoản', icon: Building2 },
+              // { id: 'credit_card', label: 'Quẹt thẻ', icon: CreditCard },
+              // { id: 'e_wallet', label: 'Ví điện tử', icon: Wallet },
+              // { id: 'vnpay', label: 'VNPay', icon: CreditCard },
             ].map((m) => {
               const Icon = m.icon;
               const isSelected = paymentMethod === m.id;

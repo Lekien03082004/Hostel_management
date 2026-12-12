@@ -328,20 +328,24 @@ export const PublicBookingModal: React.FC<PublicBookingModalProps> = ({
 
       const res = await bookingsApi.createBooking(payload);
       try {
-        const invoicesRes = await billingApi.getInvoices({ booking: res.data.id });
-        const invoice = Array.isArray(invoicesRes.data) ? invoicesRes.data[0] : (invoicesRes.data as any)?.results?.[0];
-        if (!invoice?.id) throw new Error('Không tìm thấy hóa đơn đặt cọc.');
+        const invoiceId = res.data.invoice_id;
+        if (!invoiceId) throw new Error('Không tìm thấy hóa đơn đặt cọc.');
         savePendingVNPay({
           bookingId: res.data.id,
           bookingCode: res.data.booking_code,
-          invoiceId: invoice.id,
+          invoiceId,
           cancelToken: res.data.cancel_token,
         });
         const payment = await billingApi.createVNPayDeposit(res.data.booking_code);
         window.location.assign(payment.data.payment_url);
       } catch (paymentError) {
-        await bookingsApi.cancelPending(res.data.cancel_token).catch(() => undefined);
-        clearPendingVNPay();
+        try {
+          await bookingsApi.cancelPending(res.data.cancel_token);
+          clearPendingVNPay();
+        } catch {
+          // Leave the saved token so cleanup can retry if the API was temporarily
+          // unavailable; otherwise an unpaid booking could keep the room held.
+        }
         throw paymentError;
       }
     } catch (err: any) {

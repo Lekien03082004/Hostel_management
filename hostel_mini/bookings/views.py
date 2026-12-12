@@ -325,19 +325,35 @@ class BookingViewSet(viewsets.ModelViewSet):
     @action(detail=True, methods=["post"], url_path="check_in")
     def check_in(self, request, pk=None):
         booking = self.get_object()
-        if booking.status not in [Booking.Status.PENDING, Booking.Status.CONFIRMED]:
-            return Response(
-                {"error": f"Không thể check-in đơn đặt phòng ở trạng thái '{booking.get_status_display()}'."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
-        if booking.status == Booking.Status.PENDING and not booking.invoices.filter(is_deposit_paid=True).exists():
-            return Response(
-                {"error": "Chưa nhận đủ tiền cọc 25%; chưa thể check-in đơn này."},
-                status=status.HTTP_400_BAD_REQUEST,
-            )
+        from billing.services import sync_invoice_after_payment
 
-        now = timezone.now()
         with transaction.atomic():
+            # Reconcile invoice flags from immutable payment rows before applying
+            # the deposit gate. This repairs bookings where the VNPay transaction
+            # was saved but the invoice summary flag was left stale.
+            invoices = list(
+                Invoice.objects.select_for_update()
+                .filter(booking_id=booking.pk)
+                .order_by("pk")
+            )
+            for invoice in invoices:
+                sync_invoice_after_payment(invoice)
+
+            booking = Booking.objects.select_for_update().get(pk=booking.pk)
+            if booking.status not in [Booking.Status.PENDING, Booking.Status.CONFIRMED]:
+                return Response(
+                    {"error": f"Không thể check-in đơn đặt phòng ở trạng thái '{booking.get_status_display()}'."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+            if booking.status == Booking.Status.PENDING and not any(
+                invoice.is_deposit_paid for invoice in invoices
+            ):
+                return Response(
+                    {"error": "Chưa ghi nhận đủ tiền cọc 25% trên hóa đơn; chưa thể check-in đơn này."},
+                    status=status.HTTP_400_BAD_REQUEST,
+                )
+
+            now = timezone.now()
             booking.status = Booking.Status.CHECKED_IN
             booking.checkin_requested = False
             booking.save(update_fields=["status", "checkin_requested", "updated_at"])

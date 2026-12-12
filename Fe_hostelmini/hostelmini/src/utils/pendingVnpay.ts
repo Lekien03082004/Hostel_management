@@ -69,13 +69,15 @@ export const cleanupPendingVNPay = (): Promise<PendingVNPayCleanupResult> => {
         return { cancelled: false };
       }
 
-      // Xóa key trước để tránh xử lý lặp lại ở lần render tiếp theo
-      clearPendingVNPay();
-
       try {
         const invRes = await billingApi.getInvoiceById(record.invoiceId);
-        if (invRes.data?.is_deposit_paid) {
-          return { cancelled: false, paid: true, bookingCode: record.bookingCode };
+        if (invRes.data?.is_deposit_paid || invRes.data?.status === 'cancelled') {
+          clearPendingVNPay();
+          return {
+            cancelled: false,
+            paid: Boolean(invRes.data?.is_deposit_paid),
+            bookingCode: record.bookingCode,
+          };
         }
       } catch {
         // Nếu không kiểm tra được hóa đơn thì tiếp tục thử hủy đơn tạm
@@ -83,8 +85,10 @@ export const cleanupPendingVNPay = (): Promise<PendingVNPayCleanupResult> => {
 
       try {
         await bookingsApi.cancelPending(record.cancelToken);
+        clearPendingVNPay();
         return { cancelled: true, bookingCode: record.bookingCode };
       } catch {
+        // Giữ cancel token để thử lại khi trình duyệt quay lại hoặc mở ứng dụng.
         return { cancelled: false };
       }
     } finally {
